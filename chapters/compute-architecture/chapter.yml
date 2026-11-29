@@ -2,6 +2,9 @@ title:
   en: How a GPU Runs Your Threads
   zh: GPU 如何执行线程
 stages:
-  - slug: control-divergence
-    title: { en: Control Divergence, zh: 控制分歧 }
-    status: wip
+  - slug: compute-architecture-quiz
+    title: { en: Chapter Notes and Quiz, zh: 本章学习资料和测验 }
+    status: published
+    summary:
+      en: Warps, control divergence and SIMD efficiency, waiting at barriers and where `__syncthreads` may go, syncing within a warp, and how block count and registers limit occupancy.
+      zh: block 怎样切成 warp、控制分歧与 SIMD 效率、屏障前的等待与 `__syncthreads` 能放在哪、warp 内部的同步，以及 block 个数和寄存器怎样限制占用率。
