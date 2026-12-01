@@ -1,6 +1,5 @@
-::bilibili[Chapter 4 video: How a GPU Runs Your Threads]{bvid="BV1wQ1Cz4EnH"}
-
-The video is in Chinese for now; an English version is coming.
+<!-- prettier-ignore -->
+::youtube[Chapter 4 video: How a GPU Runs Your Threads]{id="vwHriwXq5tw"}
 
 This page collects the rules, formulas and parameters from the video, so you can look them up while solving the problems. The last section lists the parameters of the T4 GPU that runs the judge.
 
