@@ -17,7 +17,7 @@ P[r][c] = M[r][0] × N[0][c]
 ## 实现要求
 
 - 不允许使用外部库
-- 补全 `tiledMatmulKernel`，名字和参数保持不变
+- 补全 `tiledMatMulKernel`，名字和参数保持不变
 - 用共享内存分块：按阶段把 M 和 N 各一块搬进共享内存，再用这两块算点积的一段
 - 不要写 `solve`，判题时会提供
 - 最终结果必须存放在 `P` 中
@@ -51,4 +51,4 @@ P[r][c] = M[r][0] × N[0][c]
 - 1 ≤ `rows`, `cols`, `inner`，且 `rows` × `inner`、`inner` × `cols`、`rows` × `cols` 都 ≤ 10,000
 - `M` 含 `rows` × `inner` 个、`N` 含 `inner` × `cols` 个、`P` 含 `rows` × `cols` 个连续的 32 位浮点数，
   都位于 GPU 显存
-- -1 ≤ 矩阵元素 ≤ 1
+- -10 ≤ 矩阵元素 ≤ 10

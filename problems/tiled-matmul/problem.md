@@ -20,7 +20,7 @@ taken from the constant defined in your `solution.cu`, and the grid is ⌈`cols`
 ## Implementation Requirements
 
 - External libraries are not permitted
-- Implement `tiledMatmulKernel`, keeping its name and parameters
+- Implement `tiledMatMulKernel`, keeping its name and parameters
 - Use shared memory tiling: phase by phase, load one tile of M and one of N into shared memory, then use
   the two tiles for one stretch of the dot product
 - Do not write `solve`; the judge supplies it
@@ -56,4 +56,4 @@ Output: P = [[-2.0, -1.0, 7.0]]
   ≤ 10,000
 - `M` holds `rows` × `inner`, `N` holds `inner` × `cols` and `P` holds `rows` × `cols` contiguous 32-bit
   floats, all in GPU memory
-- -1 ≤ matrix elements ≤ 1
+- -10 ≤ matrix elements ≤ 10

@@ -43,7 +43,8 @@ class Problem(ProblemBase):
     # rows, inner and cols differ in every case but 1x1x1, and none of the larger ones is a multiple of 16:
     # mixing up the three sizes, skipping the zero fill at the edges or returning early fails here. A missing
     # first barrier fails the 20x37x18 case; a missing second barrier is not caught (the next phase's global
-    # loads take longer than the slower warps need to finish the current tile).
+    # loads take longer than the slower warps need to finish the current tile). A kernel that never uses
+    # shared memory passes too: only P is checked.
     def tests(self):
         return [
             self._case([[3.0]], [[-2.0]]),
@@ -57,6 +58,6 @@ class Problem(ProblemBase):
             self._random(300, 20, 8),
             self._random(8, 20, 300),
             self._random(90, 100, 90),
-            # Many phases, to give a missing barrier many chances to show.
+            # The longest dot product: 125 phases.
             self._random(4, 2000, 4),
         ]
