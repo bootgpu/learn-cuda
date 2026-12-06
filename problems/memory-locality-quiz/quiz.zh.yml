@@ -1,0 +1,179 @@
+questions:
+  - id: variable-copies
+    prompt: |-
+      下面的 kernel 用 `smooth<<<40, 192>>>(in, out, n)` 启动：
+
+      ```cpp
+      __device__ int doneBlocks;
+
+      __global__ void smooth(const float* in, float* out, int n) {
+          __shared__ float tile[192];
+          int i = blockIdx.x * blockDim.x + threadIdx.x;
+          float window[3];
+          // ...
+      }
+      ```
+
+      请根据上述内容，回答下列问题，要求按顺序填四个数，用逗号隔开：
+
+      1. 这次启动从头到尾，`i` 一共有几份？
+      2. `window` 一共有几份？
+      3. `tile` 一共有几份？
+      4. `doneBlocks` 一共有几份？
+    explanation: 一共 40 × 192 = 7680 个线程。kernel 里的普通变量 `i` 每个线程一份，共 7680 份。数组 `window` 也是每个线程一份，共 7680 份；它一般放在局部内存里，像这样下标固定的小数组，编译器也可能直接放进寄存器，不管放在哪，都是每个线程私有。`__shared__` 的 `tile` 每个 block 一份，共 40 份。`doneBlocks` 写在所有函数外面、带 `__device__`，整个程序只有 1 份，所有线程读写的是同一个。
+
+  - id: shared-vs-registers
+    prompt: |-
+      一个 block 有 160 个线程，每个线程都要用同一组 40 个系数，这组系数放在全局内存里。读取次数按从全局内存读取算，不考虑缓存。请根据上述内容，回答下列问题，要求按顺序填两个数，用逗号隔开：
+
+      1. 每个线程各自把 40 个系数读进自己的寄存器，一个 block 一共从全局内存读几次？
+      2. 改成 block 里的线程合作，把 40 个系数搬进共享内存（每个系数只搬一次），再各自从共享内存里取，一个 block 从全局内存读几次？
+    explanation: 寄存器是每个线程私有的，别的线程读不到，所以每个线程都得自己读一遍：160 × 40 = 6400 次。共享内存整个 block 都看得见，一个系数从全局内存读一次，block 里的线程都能用，一共 40 次，少了 160 倍。搬完以后要先过一道 `__syncthreads()`，再从共享内存里取。
+
+  - id: which-kernels-benefit
+    prompt: 下面这些 kernel，哪些能靠共享内存减少从全局内存读取的次数？
+    options:
+      - 每个线程处理图片里的一个像素，把它的亮度乘 1.2 后写回
+      - 每个线程把矩阵的一行全部加起来，每一行只由一个线程负责
+      - 每个线程算一个学生的加权总分，所有学生共用一组权重
+      - 每个线程算一个位置和左右各两个邻居的平均
+    explanation: 共享内存能省下读取，前提是同一个数要被 block 里的多个线程用到：读进来一次，大家共用。同一组权重，每个学生的线程都要用；输入里的一个数，会被它自己和左右各两个邻居的输出用到，一共 5 个线程。亮度乘 1.2，每个像素只被一个线程用一次。把一行加起来，一个线程虽然读了很多数，但每个数只有它自己用，别的线程不需要，搬进共享内存也省不下一次读取。
+
+  - id: arithmetic-intensity
+    prompt: |-
+      判题用的 T4 显卡，单精度算力是每秒 8.1 万亿次运算，显存带宽是每秒 320 GB（0.32 万亿字节）。下面两个 kernel 都是一个线程处理一个元素：从全局内存读一个 `float x`，算完把结果写回一个 `float`。`a`、`b`、`c`、`d` 是 kernel 的参数，不用从显存读写。一次乘法、一次加法各算一次运算。
+
+      ```cpp
+      // kernel 甲
+      y = ((a * x + b) * x + c) * x + d;
+
+      // kernel 乙
+      for (int k = 0; k < 200; ++k) x = x * x + c;
+      ```
+
+      请根据上述内容，回答下列问题，要求按顺序填三个数，用逗号隔开：
+
+      1. 甲的计算访存比是多少（运算次数 ÷ 读写字节数）？
+      2. 在 T4 上，甲每秒最多能做多少万亿次运算？
+      3. 在 T4 上，乙每秒最多能做多少万亿次运算？
+    explanation: 甲做 3 次乘法、3 次加法，一共 6 次运算；读 4 字节、写 4 字节，一共 8 字节，计算访存比 6 ÷ 8 = 0.75。T4 的门槛是 8.1 ÷ 0.32 ≈ 25，甲远低于门槛，卡在带宽：显存每秒送 0.32 万亿字节，每个字节只够做 0.75 次运算，最多每秒 0.24 万亿次，不到算力的 3%。乙每个元素做 200 次乘加，也就是 400 次运算，读写还是 8 字节，计算访存比 50，高过门槛，显存送数据跟得上，卡在算力，最多每秒 8.1 万亿次。一个 kernel 的上限，是「算力」和「带宽 × 计算访存比」两者中较小的那个。
+
+  - id: tile-reads-nonsquare
+    prompt: |-
+      M 是 64 行 96 列，N 是 96 行 48 列，P = M × N。每个线程算 P 的一个元素。分块版的块边长 T = 8，block 取 8 × 8。读取次数按从全局内存读取算，不考虑缓存。请根据上述内容，回答下列问题，要求按顺序填三个数，用逗号隔开：
+
+      1. 分块版里，每个 block 要走几个阶段？
+      2. 不分块（每个线程直接从全局内存读自己那一行、那一列），M 里的一个数一共被读几次？
+      3. 分块版里，M 里的一个数一共被读几次？
+    explanation: 点积的长度是 M 的列数 96，每个阶段走 8 个，一共 96 ÷ 8 = 12 个阶段。M 里第 r 行的一个数，P 第 r 行的每个元素都要用；P 有 48 列，不分块时就被读 48 次。分块后，P 的第 r 行分给了 48 ÷ 8 = 6 个 block，每个 block 在对应的阶段把它搬进共享内存一次，一共 6 次，是原来的 1/8。注意，M 的一个数被用几次，看的是 P 的列数，而不是 M 自己的尺寸；方阵的时候这几个数都是 n，看不出区别。
+
+  - id: reverse-missing-barrier
+    prompt: |-
+      下面的 kernel 把数组分成一段一段，每段的长度等于 `blockDim.x`，每个 block 把自己那一段倒过来：
+
+      ```cpp
+      __global__ void reverseSegments(float* a) {
+          __shared__ float s[64];               // blockDim.x 不超过 64
+          int t = threadIdx.x;
+          int i = blockIdx.x * blockDim.x + t;
+          s[t] = a[i];
+          a[i] = s[blockDim.x - 1 - t];
+      }
+      ```
+
+      两行之间没有任何同步。下面哪些说法是对的？
+    options:
+      - block 取 64 个线程时，在两行之间加 `__syncthreads()`，结果就对了
+      - block 取 64 个线程时，在两行之间加 `__syncwarp()`，结果也对
+      - block 取 32 个线程时，整个 block 只有一个 warp，什么都不加，结果也对
+      - block 取 32 个线程时，在两行之间加 `__syncwarp()`，结果就对了
+    explanation: 线程 t 要读的 `s[blockDim.x - 1 - t]` 是另一个线程写的，读之前必须等它写完。block 取 64 个线程时，线程 0 读的是线程 63 写的，两者在不同的 warp 里，`__syncwarp()` 只同步一个 warp，管不到别的 warp，要用 `__syncthreads()`。block 取 32 个线程时，所有线程同属一个 warp，但从 Volta 起，同一个 warp 的线程也不保证步调一致，什么都不加仍可能读到旧数；加 `__syncwarp()` 就够了，加 `__syncthreads()` 当然也行。
+
+  - id: missing-second-barrier
+    prompt: |-
+      下面的 kernel 每个线程算一个学生的加权总分。科目可能很多，权重分批搬进共享内存，每批 64 个；block 有 64 个线程：
+
+      ```cpp
+      __global__ void weightedTotals(const float* scores, const float* weights,
+                                     float* totals, int students, int subjects) {
+          __shared__ float w[64];
+          int s = blockIdx.x * blockDim.x + threadIdx.x;
+          float sum = 0.0f;
+          for (int start = 0; start < subjects; start += 64) {
+              if (start + threadIdx.x < subjects)
+                  w[threadIdx.x] = weights[start + threadIdx.x];
+              __syncthreads();
+              int len = min(64, subjects - start);
+              if (s < students)
+                  for (int j = 0; j < len; ++j)
+                      sum += scores[s * subjects + start + j] * w[j];
+              __syncthreads();   // 去掉这一行
+          }
+          if (s < students) totals[s] = sum;
+      }
+      ```
+
+      科目数大于 64 时，去掉循环末尾这道 `__syncthreads()`，会怎样？
+    options:
+      - 没有影响。每个线程只往 `w` 里写自己那一格，不会跟别的线程冲突
+      - 可能算错。快的线程进了下一批，会把别人还没用完的权重换成新的
+      - 程序卡住。循环里只剩一道屏障，线程们会一直等不齐
+      - 只会变慢。第一道屏障已经保证读到的都是新数，第二道只是让线程步调一致
+    feedback:
+      0: 写的时候确实各写各的，可 `w[j]` 每个线程都要读。某个线程写新数的时候，别的线程可能还在读这一格的旧数。
+      2: 每个线程每一轮都走到同一道屏障，没有违反屏障的规矩，不会卡住。
+      3: 第一道屏障保证「读之前，大家都写完了」；第二道保证「写新数之前，旧数大家都用完了」，管的是另一件事。
+    explanation: 两道屏障各管一件事。第一道保证读 `w` 之前，这一批权重已经全部搬完。第二道保证搬下一批之前，这一批大家都用完了。去掉第二道，快的线程一算完就进入下一轮，往 `w` 里写下一批的权重，慢的线程还在用这一批，读到的就可能是下一批的数，总分就算错了。
+
+  - id: tile-boundary-load
+    prompt: |-
+      分块矩阵乘法里，P 是 `rows` 行 `cols` 列，M 是 `rows` 行 `inner` 列，三个数都不一定是 `TILE` 的整数倍。每个线程负责 P 的第 `row` 行、第 `col` 列：
+
+      ```cpp
+      int tx = threadIdx.x, ty = threadIdx.y;
+      int row = blockIdx.y * TILE + ty;
+      int col = blockIdx.x * TILE + tx;
+      // 阶段 ph 里，这个线程搬 M 的第 row 行、第 mc 列
+      int mc = ph * TILE + tx;
+      ```
+
+      约定：`tileM` 里落在 M 范围内的格子放 M 的值，越过 M 边界的格子放 0。下面哪些写法能做到？
+    options:
+      - 'kernel 开头加 `if (row >= rows || col >= cols) return;`，搬的时候照常写 `tileM[ty][tx] = M[row * inner + mc];`'
+      - '`tileM[ty][tx] = (row < rows && mc < inner) ? M[row * inner + mc] : 0.0f;`'
+      - '`if (row < rows && mc < inner) tileM[ty][tx] = M[row * inner + mc];`'
+      - '`if (row * inner + mc < rows * inner) tileM[ty][tx] = M[row * inner + mc]; else tileM[ty][tx] = 0.0f;`'
+      - '`float v = 0.0f; if (row < rows && mc < inner) v = M[row * inner + mc]; tileM[ty][tx] = v;`'
+    explanation: 第 2 个和第 5 个写法不同，做的是同一件事：行号、列号都在界内才读，出界就填 0。这样点积里多出来的那几项都乘上 0，不影响结果。开头直接 return 不行：P 里出界的线程，要搬的 M 的数可能好好地在矩阵里，它一走，这一格就没人填；同时它们也到不了后面的 `__syncthreads()`。出界时什么都不写也不行，格子里留的是上一个阶段的旧数，第一个阶段更是没初始化过的数。只检查摊平后的下标也不行：列号超过 `inner` 时，只要不是最后一行，摊平后的下标仍然小于 `rows * inner`，读到的是下一行开头的数，不是 0。
+
+  - id: shared-memory-occupancy
+    prompt: |-
+      T4 的每个 SM 最多同时放 1024 个线程、16 个 block，共享内存最多 64 KB。一个 kernel 每个 block 有 384 个线程，寄存器不构成限制。只改每个 block 用的共享内存。请根据上述内容，回答下列问题，要求按顺序填三个数，用逗号隔开：
+
+      1. 每个 block 用 12 KB 共享内存时，占用率是百分之多少？
+      2. 每个 block 用 24 KB 时，占用率是百分之多少？
+      3. 每个 block 用 40 KB 时，占用率是百分之多少？
+    explanation: 只看线程数，1024 ÷ 384 = 2 余 256，一个 SM 最多放 2 个 block、768 个线程，占用率最高 75%。12 KB 时，共享内存放得下 5 个 block，线程数只允许 2 个，取较小的 2 个，占用率 75%。24 KB 时，共享内存放得下 2 个（48 KB），3 个就要 72 KB，超了；也是 2 个，75%。40 KB 时，共享内存只放得下 1 个，变成共享内存卡住，384 ÷ 1024 = 37.5%。几个上限要一起看，取最小的那个；共享内存用得多到一定程度，才会轮到它卡住占用率。
+
+  - id: dynamic-shared-offset
+    prompt: |-
+      分块矩阵乘法改用动态共享内存，块边长 T 从 `blockDim.x` 取：
+
+      ```cpp
+      __global__ void matmulDyn(const float* M, const float* N, float* P, int n) {
+          extern __shared__ float tiles[];
+          int T = blockDim.x;
+          float* tileM = tiles;
+          float* tileN = tiles + OFFSET;
+          // ...
+      }
+
+      dim3 block(24, 24);
+      matmulDyn<<<grid, block, BYTES>>>(M, N, P, n);
+      ```
+
+      `tileM` 和 `tileN` 各是 T × T 个 `float`。请根据上述内容，回答下列问题，要求按顺序填两个数，用逗号隔开：
+
+      1. `BYTES` 应该填多少？
+      2. `OFFSET` 应该填多少？
+    explanation: T = 24，两个数组各 24 × 24 = 576 个 `float`，每个 4 字节，第三个启动参数要填总字节数：2 × 576 × 4 = 4608。`tileN` 紧接在 `tileM` 后面，`tiles` 是 `float` 指针，加几就是往后挪几个 `float`，所以加 576。按字节填成 2304，就会挪出申请的范围。

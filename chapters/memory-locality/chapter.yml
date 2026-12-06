@@ -2,6 +2,16 @@ title:
   en: Shared Memory and Tiling
   zh: 共享内存与分块
 stages:
+  - slug: memory-locality-quiz
+    title: { en: Chapter Notes and Quiz, zh: 本章学习资料和测验 }
+    status: published
+    summary:
+      en: Where variables live, arithmetic intensity, how tiling cuts global memory reads, barriers and edge loads in tiled loops, shared memory and occupancy, and sizing dynamic shared memory.
+      zh: 变量放在哪种内存、有几份，计算访存比与带宽上限，分块怎样减少全局内存读取，分块循环里的屏障和边界上的搬运，共享内存怎样限制占用率，以及动态共享内存的大小怎么算。
   - slug: tiled-matmul
     title: { en: Tiled Matrix Multiplication, zh: 分块矩阵乘 }
-    status: wip
+    status: published
+    difficulty: medium
+    summary:
+      en: Load tiles of M and N into shared memory phase by phase for matrices of any shape, with both barriers in place and zeros filled in past the edges.
+      zh: 矩阵任意形状，按阶段把 M、N 的块搬进共享内存，两道屏障各就各位，越过边界的格子填零。

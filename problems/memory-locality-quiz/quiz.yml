@@ -1,0 +1,199 @@
+questions:
+  - id: variable-copies
+    type: blank
+    prompt: |-
+      The kernel below is launched with `smooth<<<40, 192>>>(in, out, n)`:
+
+      ```cpp
+      __device__ int doneBlocks;
+
+      __global__ void smooth(const float* in, float* out, int n) {
+          __shared__ float tile[192];
+          int i = blockIdx.x * blockDim.x + threadIdx.x;
+          float window[3];
+          // ...
+      }
+      ```
+
+      Based on the above, answer the questions below, entering four numbers in order, separated by commas:
+
+      1. Over the whole launch, how many copies of `i` exist?
+      2. How many copies of `window` exist?
+      3. How many copies of `tile` exist?
+      4. How many copies of `doneBlocks` exist?
+    accept: { sequence: [7680, 7680, 40, 1] }
+    explanation: There are 40 × 192 = 7680 threads. A plain variable in a kernel such as `i` has one copy per thread, 7680 in all. The array `window` also has one copy per thread, 7680; it usually lives in local memory, and a small array with fixed indexes like this one may be kept in registers by the compiler, but either way each thread has its own. The `__shared__` array `tile` has one copy per block, 40. `doneBlocks` is declared outside every function with `__device__`, so the whole program has just 1 copy, and every thread reads and writes the same one.
+
+  - id: shared-vs-registers
+    type: blank
+    prompt: |-
+      A block has 160 threads, and every thread needs the same set of 40 coefficients, which sit in global memory. Count reads from global memory and ignore caches. Based on the above, answer the questions below, entering two numbers in order, separated by commas:
+
+      1. If each thread reads the 40 coefficients into its own registers, how many times does one block read global memory?
+      2. If instead the threads of the block work together to copy the 40 coefficients into shared memory (each coefficient copied once), and then each thread takes them from shared memory, how many times does one block read global memory?
+    accept: { sequence: [6400, 40] }
+    explanation: Registers are private to a thread and other threads can't read them, so every thread has to read the coefficients itself, 160 × 40 = 6400 times. Shared memory is visible to the whole block, so each coefficient is read from global memory once and every thread in the block can use it, 40 reads in all, 160 times fewer. After the copy, a `__syncthreads()` has to come before anyone reads from shared memory.
+
+  - id: which-kernels-benefit
+    type: multiple
+    prompt: Which of these kernels can use shared memory to read global memory fewer times?
+    options:
+      - Each thread handles one pixel of an image, multiplies its brightness by 1.2 and writes it back
+      - Each thread adds up a whole row of a matrix, and each row is handled by only one thread
+      - Each thread computes one student's weighted total, with all students sharing one set of weights
+      - Each thread averages one position with two neighbors on each side
+    answers: [2, 3]
+    explanation: Shared memory saves reads only when the same value is used by several threads in a block, so it can be read in once and shared. The same weights are used by the thread of every student, and each input value is used by the outputs at its own position and two neighbors on each side, 5 threads. Brightness × 1.2 uses each pixel once, in one thread. Adding up a row reads many values, but each value is used only by that one thread, so copying it into shared memory saves no reads at all.
+
+  - id: arithmetic-intensity
+    type: blank
+    prompt: |-
+      The T4 used for grading does 8.1 trillion single-precision operations per second, and its memory bandwidth is 320 GB (0.32 trillion bytes) per second. Each of the two kernels below handles one element per thread: it reads one `float x` from global memory and writes one `float` result back. `a`, `b`, `c` and `d` are kernel parameters and need no memory traffic. Each multiplication and each addition counts as one operation.
+
+      ```cpp
+      // kernel A
+      y = ((a * x + b) * x + c) * x + d;
+
+      // kernel B
+      for (int k = 0; k < 200; ++k) x = x * x + c;
+      ```
+
+      Based on the above, answer the questions below, entering three numbers in order, separated by commas:
+
+      1. What is the arithmetic intensity of kernel A (operations ÷ bytes read and written)?
+      2. On the T4, at most how many trillion operations per second can kernel A do?
+      3. On the T4, at most how many trillion operations per second can kernel B do?
+    accept: { sequence: [0.75, 0.24, 8.1] }
+    explanation: Kernel A does 3 multiplications and 3 additions, 6 operations, and reads 4 bytes and writes 4, 8 bytes, so its arithmetic intensity is 6 ÷ 8 = 0.75. The T4's threshold is 8.1 ÷ 0.32 ≈ 25. Kernel A is far below it, so bandwidth is the limit; memory delivers 0.32 trillion bytes per second and each byte is good for 0.75 operations, so at most 0.24 trillion operations per second, under 3% of peak compute. Kernel B does 200 multiply-adds, 400 operations, for the same 8 bytes, an arithmetic intensity of 50. That is above the threshold, so memory keeps up and compute is the limit, at most 8.1 trillion operations per second. A kernel's ceiling is the smaller of peak compute and bandwidth × arithmetic intensity.
+
+  - id: tile-reads-nonsquare
+    type: blank
+    prompt: |-
+      M has 64 rows and 96 columns, N has 96 rows and 48 columns, and P = M × N. Each thread computes one element of P. The tiled version uses tiles of side T = 8, with 8 × 8 blocks. Count reads from global memory and ignore caches. Based on the above, answer the questions below, entering three numbers in order, separated by commas:
+
+      1. In the tiled version, how many phases does each block go through?
+      2. Without tiling (each thread reads its own row and column straight from global memory), how many times is one value of M read in total?
+      3. In the tiled version, how many times is one value of M read in total?
+    accept: { sequence: [12, 48, 6] }
+    explanation: The dot product is as long as M has columns, 96, and each phase covers 8, so 96 ÷ 8 = 12 phases. A value in row r of M is used by every element in row r of P; P has 48 columns, so without tiling it is read 48 times. With tiling, row r of P is split across 48 ÷ 8 = 6 blocks, and each of them copies the value into shared memory once in the matching phase, 6 reads, 1/8 of before. How many times a value of M is used depends on the number of columns of P, not on the size of M itself; with square matrices all of these are n and the difference doesn't show.
+
+  - id: reverse-missing-barrier
+    type: multiple
+    prompt: |-
+      The kernel below splits an array into segments as long as `blockDim.x`, and each block reverses its own segment:
+
+      ```cpp
+      __global__ void reverseSegments(float* a) {
+          __shared__ float s[64];               // blockDim.x is at most 64
+          int t = threadIdx.x;
+          int i = blockIdx.x * blockDim.x + t;
+          s[t] = a[i];
+          a[i] = s[blockDim.x - 1 - t];
+      }
+      ```
+
+      There is no synchronization between the two lines. Which statements are correct?
+    options:
+      - With 64-thread blocks, adding `__syncthreads()` between the two lines makes the result correct
+      - With 64-thread blocks, adding `__syncwarp()` between the two lines also makes it correct
+      - With 32-thread blocks, the block is a single warp, so the result is correct with nothing added
+      - With 32-thread blocks, adding `__syncwarp()` between the two lines makes the result correct
+    answers: [0, 3]
+    explanation: The value `s[blockDim.x - 1 - t]` that thread t reads was written by another thread, so it has to wait for that write. With 64-thread blocks, thread 0 reads what thread 63 wrote, and the two are in different warps; `__syncwarp()` only synchronizes one warp, so `__syncthreads()` is needed. With 32-thread blocks all threads are in one warp, but since Volta the threads of a warp are not guaranteed to run in step, so with nothing added a thread can still read a stale value; `__syncwarp()` is enough, and `__syncthreads()` works too.
+
+  - id: missing-second-barrier
+    type: single
+    prompt: |-
+      In the kernel below, each thread computes one student's weighted total. There may be many subjects, so the weights are copied into shared memory in batches of 64; blocks have 64 threads:
+
+      ```cpp
+      __global__ void weightedTotals(const float* scores, const float* weights,
+                                     float* totals, int students, int subjects) {
+          __shared__ float w[64];
+          int s = blockIdx.x * blockDim.x + threadIdx.x;
+          float sum = 0.0f;
+          for (int start = 0; start < subjects; start += 64) {
+              if (start + threadIdx.x < subjects)
+                  w[threadIdx.x] = weights[start + threadIdx.x];
+              __syncthreads();
+              int len = min(64, subjects - start);
+              if (s < students)
+                  for (int j = 0; j < len; ++j)
+                      sum += scores[s * subjects + start + j] * w[j];
+              __syncthreads();   // remove this line
+          }
+          if (s < students) totals[s] = sum;
+      }
+      ```
+
+      With more than 64 subjects, what happens if the `__syncthreads()` at the end of the loop is removed?
+    options:
+      - Nothing. Each thread writes only its own slot of `w`, so threads never clash
+      - The totals can be wrong. A fast thread moves on to the next batch and replaces weights others still need
+      - The program hangs. With only one barrier left in the loop, the threads never all meet
+      - It only gets slower. The first barrier already guarantees fresh values; the second just keeps threads in step
+    answer: 1
+    feedback:
+      0: Each thread does write its own slot, but every thread reads `w[j]`. While one thread writes a new value, others may still be reading the old one in that slot.
+      2: Every thread reaches the same barrier in every round, so no barrier rule is broken and nothing hangs.
+      3: The first barrier guarantees that everyone has finished writing before anyone reads; the second guarantees that everyone has finished with the old values before new ones are written. They guard different things.
+    explanation: Each barrier guards one thing. The first makes sure this batch of weights is fully copied before anyone reads `w`. The second makes sure everyone is done with this batch before the next one is copied in. Without the second, a fast thread finishes and starts writing the next batch into `w` while slower threads are still using this one, so they can read weights from the next batch and get wrong totals.
+
+  - id: tile-boundary-load
+    type: multiple
+    prompt: |-
+      In tiled matrix multiplication, P has `rows` rows and `cols` columns, M has `rows` rows and `inner` columns, and none of these has to be a multiple of `TILE`. Each thread is responsible for row `row`, column `col` of P:
+
+      ```cpp
+      int tx = threadIdx.x, ty = threadIdx.y;
+      int row = blockIdx.y * TILE + ty;
+      int col = blockIdx.x * TILE + tx;
+      // in phase ph, this thread copies row row, column mc of M
+      int mc = ph * TILE + tx;
+      ```
+
+      The rule: slots of `tileM` that fall inside M hold the value from M, and slots past the edge of M hold 0. Which of these follow it?
+    options:
+      - 'Add `if (row >= rows || col >= cols) return;` at the start of the kernel, and copy as usual with `tileM[ty][tx] = M[row * inner + mc];`'
+      - '`tileM[ty][tx] = (row < rows && mc < inner) ? M[row * inner + mc] : 0.0f;`'
+      - '`if (row < rows && mc < inner) tileM[ty][tx] = M[row * inner + mc];`'
+      - '`if (row * inner + mc < rows * inner) tileM[ty][tx] = M[row * inner + mc]; else tileM[ty][tx] = 0.0f;`'
+      - '`float v = 0.0f; if (row < rows && mc < inner) v = M[row * inner + mc]; tileM[ty][tx] = v;`'
+    answers: [1, 4]
+    explanation: The second and fifth are written differently but do the same thing, reading only when both the row and the column are in bounds and storing 0 otherwise; that way the extra terms of the dot product are all multiplied by 0 and change nothing. An early return fails because a thread outside P may still have a value of M to copy that is inside the matrix; once it leaves, that slot is never filled, and it also never reaches the `__syncthreads()` that follows. Writing nothing when out of bounds fails because the slot keeps the stale value from the previous phase, or in the first phase a value that was never initialized. Checking only the flattened index fails because when the column goes past `inner` on any row but the last, the flattened index is still below `rows * inner`, and the thread reads the start of the next row instead of 0.
+
+  - id: shared-memory-occupancy
+    type: blank
+    prompt: |-
+      Each SM of the T4 holds at most 1024 threads and 16 blocks at once and has at most 64 KB of shared memory. A kernel has 384 threads per block, and registers are not a limit. Only the amount of shared memory per block changes. Based on the above, answer the questions below, entering three numbers in order, separated by commas:
+
+      1. With 12 KB of shared memory per block, what is the occupancy, in percent?
+      2. With 24 KB per block, what is the occupancy, in percent?
+      3. With 40 KB per block, what is the occupancy, in percent?
+    accept: { sequence: [75, 75, 37.5] }
+    explanation: By thread count alone, 1024 ÷ 384 = 2 remainder 256, so an SM holds at most 2 blocks, 768 threads, for at most 75% occupancy. At 12 KB, shared memory has room for 5 blocks but the thread count allows 2; the smaller is 2, so 75%. At 24 KB, shared memory fits 2 blocks (48 KB), and 3 would need 72 KB; again 2, 75%. At 40 KB, shared memory fits only 1 block, so now shared memory is the limit, 384 ÷ 1024 = 37.5%. All the limits apply at once and the smallest one wins; shared memory only becomes the limit once a block uses enough of it.
+
+  - id: dynamic-shared-offset
+    type: blank
+    prompt: |-
+      Tiled matrix multiplication is switched to dynamic shared memory, with the tile side T taken from `blockDim.x`:
+
+      ```cpp
+      __global__ void matmulDyn(const float* M, const float* N, float* P, int n) {
+          extern __shared__ float tiles[];
+          int T = blockDim.x;
+          float* tileM = tiles;
+          float* tileN = tiles + OFFSET;
+          // ...
+      }
+
+      dim3 block(24, 24);
+      matmulDyn<<<grid, block, BYTES>>>(M, N, P, n);
+      ```
+
+      `tileM` and `tileN` each hold T × T `float`s. Based on the above, answer the questions below, entering two numbers in order, separated by commas:
+
+      1. What should `BYTES` be?
+      2. What should `OFFSET` be?
+    accept: { sequence: [4608, 576] }
+    explanation: T = 24, so each array holds 24 × 24 = 576 `float`s of 4 bytes, and the third launch parameter is the total in bytes, 2 × 576 × 4 = 4608. `tileN` starts right after `tileM`; `tiles` is a `float` pointer, so adding a number moves it that many `float`s, and the offset is 576. Writing it in bytes, 2304, would point past the memory that was requested.
