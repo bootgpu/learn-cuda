@@ -69,7 +69,7 @@ questions:
   - id: tile-reads-nonsquare
     type: blank
     prompt: |-
-      M has 64 rows and 96 columns, N has 96 rows and 48 columns, and P = M × N. Each thread computes one element of P. The tiled version uses tiles of side T = 8, with 8 × 8 blocks. Count reads from global memory and ignore caches. Based on the above, answer the questions below, entering three numbers in order, separated by commas:
+      M has 64 rows and 96 columns, N has 96 rows and 48 columns, and P = M × N. Each thread computes one element of P. The tiled version uses tiles of side T = 8, with 8 × 8 blocks; in each phase the threads of a block work together to copy one tile of M and one of N into shared memory. Count reads from global memory and ignore caches. Based on the above, answer the questions below, entering three numbers in order, separated by commas:
 
       1. In the tiled version, how many phases does each block go through?
       2. Without tiling (each thread reads its own row and column straight from global memory), how many times is one value of M read in total?
