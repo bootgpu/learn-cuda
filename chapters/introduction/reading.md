@@ -1,6 +1,15 @@
 ::youtube[Chapter 1 video: Why GPUs]{id="CIDS0tQzGyc"}
 
-This page collects the formulas from the video, so you can look them up while solving the problems.
+This page lists what you should be able to do after this chapter, plus the formulas to look up while solving the problems. Items 3–6 rest on concepts from the video, which this page does not repeat.
+
+## What You Should Be Able to Do
+
+1. Compute a speedup, and tell whether a GPU-versus-CPU comparison is fair.
+2. Use Amdahl's law to compute the overall speedup, and the speedup limit set by the serial part.
+3. Explain how threads relate to cores: what a program needs in order to use more cores.
+4. Tell latency-oriented work from throughput-oriented work, and decide whether a job belongs on the GPU or stays on the CPU.
+5. Explain how a GPU keeps its cores busy while threads wait a long time for data from device memory.
+6. Name the main difficulties of parallel programming, and tell which one a given situation runs into.
 
 ## Speedup
 

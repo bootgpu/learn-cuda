@@ -1,6 +1,16 @@
 ::youtube[Chapter 2 video: Your First CUDA Program]{id="P-U7u1PgUio"}
 
-This page collects the code and formulas from the video, so you can look them up while solving the problems. The last two sections cover what the problems need but the video does not go into.
+This page lists what you should be able to do after this chapter, plus the code and formulas to look up while solving the problems. The last two sections cover what the problems need but the video does not go into.
+
+## What You Should Be Able to Do
+
+1. Tell whether a computation is data-parallel, that is, whether it splits into one thread per element.
+2. Write a kernel with a bounds check, and work out the launch configuration from the element count.
+3. Convert between an element index and the block and thread indices; know whether code may rely on the order in which blocks run.
+4. When each thread handles several elements, derive the index of each one, so that every element is computed and nothing goes out of range.
+5. Get the host-side allocation, copies and freeing right, and plan when data moves between host memory and device memory.
+6. Catch errors from CUDA API calls and from kernel launches.
+7. Pick the right function qualifier from where a function runs and who calls it.
 
 ## The Kernel: Global Index and Bounds Check
 

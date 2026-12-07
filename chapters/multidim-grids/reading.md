@@ -1,7 +1,16 @@
 <!-- prettier-ignore -->
 ::youtube[Chapter 3 video: Covering 2D and 3D Data with Threads]{id="_rCf-vHDLUU"}
 
-This page collects the code and formulas from the video, so you can look them up while solving the problems.
+This page lists what you should be able to do after this chapter, plus the code and formulas to look up while solving the problems.
+
+## What You Should Be Able to Do
+
+1. Write the launch configuration for 2D and 3D data, and work out how many blocks and threads it launches.
+2. Tell whether a given block size will launch.
+3. Convert between row, column and plane numbers and a flattened index, for both row-major and column-major layouts.
+4. Write a kernel over 2D or 3D data: compute the row, column and plane from the block and thread indices, and stop out-of-range threads.
+5. Write a kernel in which each thread computes one dot product, reading a whole row or column of a matrix by index; rewrite the indices when the work is split another way.
+6. Compare how many threads different ways of splitting the work launch, and tell which keeps the GPU busier.
 
 ## Thread Indices in 2D and 3D
 
