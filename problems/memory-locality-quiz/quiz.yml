@@ -140,7 +140,7 @@ questions:
     explanation: Each barrier guards one thing. The first makes sure this batch of weights is fully copied before anyone reads `w`. The second makes sure everyone is done with this batch before the next one is copied in. Without the second, a fast thread finishes and starts writing the next batch into `w` while slower threads are still using this one, so they can read weights from the next batch and get wrong totals.
 
   - id: tile-boundary-load
-    type: multiple
+    type: single
     prompt: |-
       In tiled matrix multiplication, P has `rows` rows and `cols` columns, M has `rows` rows and `inner` columns, and none of these has to be a multiple of `TILE`. Each thread is responsible for row `row`, column `col` of P:
 
@@ -152,7 +152,7 @@ questions:
       int mc = ph * TILE + tx;
       ```
 
-      The rule: slots of `tileM` that fall inside M hold the value from M, and slots past the edge of M hold 0. Which of these follow it?
+      The rule: if row `row`, column `mc` is inside M, the slot of `tileM` gets that value from M; otherwise it gets 0. Which of these follows it?
     options:
       - |-
         Return early from out-of-range threads at the start of the kernel, and copy as usual:
@@ -183,12 +183,17 @@ questions:
       - |-
         ```cpp
         float v = 0.0f;
-        if (row < rows && mc < inner)
+        if (row < rows && mc < cols)
             v = M[row * inner + mc];
         tileM[ty][tx] = v;
         ```
-    answers: [1, 4]
-    explanation: The second and fifth are written differently but do the same thing, reading only when both the row and the column are in bounds and storing 0 otherwise; that way the extra terms of the dot product are all multiplied by 0 and change nothing. An early return fails because a thread outside P may still have a value of M to copy that is inside the matrix; once it leaves, that slot is never filled, and it also never reaches the `__syncthreads()` that follows. Writing nothing when out of bounds fails because the slot keeps the stale value from the previous phase, or in the first phase a value that was never initialized. Checking only the flattened index fails because when the column goes past `inner` on any row but the last, the flattened index is still below `rows * inner`, and the thread reads the start of the next row instead of 0.
+    answer: 1
+    feedback:
+      0: A thread that returns may still have a value inside M to copy, and once it leaves, that slot is never filled. The threads that stay do not check `mc` either, so when `mc` is `inner` or more they read past the end of the row.
+      2: When out of bounds nothing is written, so the slot keeps the stale value from the previous phase, or in the first phase a value that was never initialized.
+      3: When the column goes past the end of the row on any row but the last, the flattened index is still below `rows * inner`, so the thread reads the start of the next row instead of 0.
+      4: The bound comes from the wrong matrix. `mc` is a column of M, and M has `inner` columns, while `cols` is the column count of P. If `cols` is larger than `inner`, the read goes past the end of the row of M; if it is smaller, values inside M are replaced by 0.
+    explanation: Every read is checked against the matrix it reads from. `mc` is a column of M, so it is compared with the column count of M, `inner`, and `row` with the row count of M, `rows`. Only when both are in bounds is the value read; otherwise 0 is stored, so the extra terms of the dot product are multiplied by 0 and change nothing. Each of the other four breaks this in one place. The early return forgets that threads outside P still have values to copy, and never checks `mc`; leaving out the else keeps a stale value; checking only the flattened index misses going past the end of a row; comparing with `cols` checks against P instead of M.
 
   - id: shared-memory-occupancy
     type: blank
