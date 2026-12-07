@@ -81,7 +81,7 @@ questions:
       }
       ```
 
-      两行之间没有任何同步。下面哪些说法是对的？
+      `s[t] = a[i];` 和 `a[i] = s[blockDim.x - 1 - t];` 这两行之间没有任何同步。下面哪些说法是对的？
     options:
       - block 取 64 个线程时，在两行之间加 `__syncthreads()`，结果就对了
       - block 取 64 个线程时，在两行之间加 `__syncwarp()`，结果也对

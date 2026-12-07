@@ -92,7 +92,7 @@ questions:
       }
       ```
 
-      There is no synchronization between the two lines. Which statements are correct?
+      There is no synchronization between the lines `s[t] = a[i];` and `a[i] = s[blockDim.x - 1 - t];`. Which statements are correct?
     options:
       - With 64-thread blocks, adding `__syncthreads()` between the two lines makes the result correct
       - With 64-thread blocks, adding `__syncwarp()` between the two lines also makes it correct
