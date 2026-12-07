@@ -154,11 +154,39 @@ questions:
 
       The rule: slots of `tileM` that fall inside M hold the value from M, and slots past the edge of M hold 0. Which of these follow it?
     options:
-      - 'Add `if (row >= rows || col >= cols) return;` at the start of the kernel, and copy as usual with `tileM[ty][tx] = M[row * inner + mc];`'
-      - '`tileM[ty][tx] = (row < rows && mc < inner) ? M[row * inner + mc] : 0.0f;`'
-      - '`if (row < rows && mc < inner) tileM[ty][tx] = M[row * inner + mc];`'
-      - '`if (row * inner + mc < rows * inner) tileM[ty][tx] = M[row * inner + mc]; else tileM[ty][tx] = 0.0f;`'
-      - '`float v = 0.0f; if (row < rows && mc < inner) v = M[row * inner + mc]; tileM[ty][tx] = v;`'
+      - |-
+        Return early from out-of-range threads at the start of the kernel, and copy as usual:
+
+        ```cpp
+        if (row >= rows || col >= cols) return;
+        // ...
+        tileM[ty][tx] = M[row * inner + mc];
+        ```
+      - |-
+        ```cpp
+        tileM[ty][tx] = (row < rows && mc < inner)
+            ? M[row * inner + mc]
+            : 0.0f;
+        ```
+      - |-
+        ```cpp
+        if (row < rows && mc < inner)
+            tileM[ty][tx] = M[row * inner + mc];
+        ```
+      - |-
+        ```cpp
+        if (row * inner + mc < rows * inner)
+            tileM[ty][tx] = M[row * inner + mc];
+        else
+            tileM[ty][tx] = 0.0f;
+        ```
+      - |-
+        ```cpp
+        float v = 0.0f;
+        if (row < rows && mc < inner)
+            v = M[row * inner + mc];
+        tileM[ty][tx] = v;
+        ```
     answers: [1, 4]
     explanation: The second and fifth are written differently but do the same thing, reading only when both the row and the column are in bounds and storing 0 otherwise; that way the extra terms of the dot product are all multiplied by 0 and change nothing. An early return fails because a thread outside P may still have a value of M to copy that is inside the matrix; once it leaves, that slot is never filled, and it also never reaches the `__syncthreads()` that follows. Writing nothing when out of bounds fails because the slot keeps the stale value from the previous phase, or in the first phase a value that was never initialized. Checking only the flattened index fails because when the column goes past `inner` on any row but the last, the flattened index is still below `rows * inner`, and the thread reads the start of the next row instead of 0.
 

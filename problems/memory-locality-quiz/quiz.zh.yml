@@ -139,11 +139,39 @@ questions:
 
       约定：`tileM` 里落在 M 范围内的格子放 M 的值，越过 M 边界的格子放 0。下面哪些写法能做到？
     options:
-      - 'kernel 开头加 `if (row >= rows || col >= cols) return;`，搬的时候照常写 `tileM[ty][tx] = M[row * inner + mc];`'
-      - '`tileM[ty][tx] = (row < rows && mc < inner) ? M[row * inner + mc] : 0.0f;`'
-      - '`if (row < rows && mc < inner) tileM[ty][tx] = M[row * inner + mc];`'
-      - '`if (row * inner + mc < rows * inner) tileM[ty][tx] = M[row * inner + mc]; else tileM[ty][tx] = 0.0f;`'
-      - '`float v = 0.0f; if (row < rows && mc < inner) v = M[row * inner + mc]; tileM[ty][tx] = v;`'
+      - |-
+        kernel 开头让出界的线程直接返回，搬的时候照常写：
+
+        ```cpp
+        if (row >= rows || col >= cols) return;
+        // ...
+        tileM[ty][tx] = M[row * inner + mc];
+        ```
+      - |-
+        ```cpp
+        tileM[ty][tx] = (row < rows && mc < inner)
+            ? M[row * inner + mc]
+            : 0.0f;
+        ```
+      - |-
+        ```cpp
+        if (row < rows && mc < inner)
+            tileM[ty][tx] = M[row * inner + mc];
+        ```
+      - |-
+        ```cpp
+        if (row * inner + mc < rows * inner)
+            tileM[ty][tx] = M[row * inner + mc];
+        else
+            tileM[ty][tx] = 0.0f;
+        ```
+      - |-
+        ```cpp
+        float v = 0.0f;
+        if (row < rows && mc < inner)
+            v = M[row * inner + mc];
+        tileM[ty][tx] = v;
+        ```
     explanation: 第 2 个和第 5 个写法不同，做的是同一件事：行号、列号都在界内才读，出界就填 0。这样点积里多出来的那几项都乘上 0，不影响结果。开头直接 return 不行：P 里出界的线程，要搬的 M 的数可能好好地在矩阵里，它一走，这一格就没人填；同时它们也到不了后面的 `__syncthreads()`。出界时什么都不写也不行，格子里留的是上一个阶段的旧数，第一个阶段更是没初始化过的数。只检查摊平后的下标也不行：列号超过 `inner` 时，只要不是最后一行，摊平后的下标仍然小于 `rows * inner`，读到的是下一行开头的数，不是 0。
 
   - id: shared-memory-occupancy
