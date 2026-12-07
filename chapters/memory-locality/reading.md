@@ -150,6 +150,8 @@ The right approach is to check every read and write separately:
 You can't do what Chapter 3 did and `return` at the start of the kernel from threads whose element is outside the matrix: those threads have loading work too, and if they leave, those cells of shared memory never get filled; they also never reach the `__syncthreads()` calls, breaking the Chapter 4 barrier rule. And threads whose element is inside the matrix can still load out of range, which a check at the top doesn't cover.
 :::
 
+When the matrices aren't square, the row count of P, the column count of P, and the dot-product length can all differ, so each n in the code becomes one of these three, depending on what it measures: check every read and write against the matrix being accessed.
+
 ## Shared Memory and Occupancy
 
 Like registers, shared memory is allocated per block: once a block is on an SM, its shared memory stays reserved until the block finishes. Here is the Chapter 4 table with its last row filled in; take the smallest block count of the rows:
