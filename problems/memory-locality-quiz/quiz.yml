@@ -15,14 +15,14 @@ questions:
       }
       ```
 
-      Based on the above, answer the questions below, entering four numbers in order, separated by commas:
+      Count copies over the whole launch, and count a whole array as one copy. Based on the above, answer the questions below, entering four numbers in order, separated by commas:
 
-      1. Over the whole launch, how many copies of `i` exist?
+      1. How many copies of `i` exist?
       2. How many copies of `window` exist?
       3. How many copies of `tile` exist?
       4. How many copies of `doneBlocks` exist?
     accept: { sequence: [7680, 7680, 40, 1] }
-    explanation: There are 40 × 192 = 7680 threads. A plain variable in a kernel such as `i` has one copy per thread, 7680 in all. The array `window` also has one copy per thread, 7680; it usually lives in local memory, and a small array with fixed indexes like this one may be kept in registers by the compiler, but either way each thread has its own. The `__shared__` array `tile` has one copy per block, 40. `doneBlocks` is declared outside every function with `__device__`, so the whole program has just 1 copy, and every thread reads and writes the same one.
+    explanation: There are 40 × 192 = 7680 threads. A plain variable in a kernel such as `i` has one copy per thread, 7680 in all. The array `window` also has one copy per thread, 7680; it usually lives in local memory, and if the indexes of a small array like this are known at compile time, the compiler may keep it in registers instead, but either way each thread has its own. The `__shared__` array `tile` has one copy per block (the whole array is one copy, not 192), 40. `doneBlocks` is declared outside every function with `__device__`, so the whole program has just 1 copy, and every thread reads and writes the same one.
 
   - id: shared-vs-registers
     type: blank
@@ -48,7 +48,7 @@ questions:
   - id: arithmetic-intensity
     type: blank
     prompt: |-
-      The T4 used for grading does 8.1 trillion single-precision operations per second, and its memory bandwidth is 320 GB (0.32 trillion bytes) per second. Each of the two kernels below handles one element per thread: it reads one `float x` from global memory and writes one `float` result back. `a`, `b`, `c` and `d` are kernel parameters and need no memory traffic. Each multiplication and each addition counts as one operation.
+      The T4 used for grading does 8.1 trillion single-precision operations per second, and its memory bandwidth is 320 GB (0.32 trillion bytes) per second. Each of the two kernels below handles one element per thread: it reads one `float x` from global memory and writes one `float` result back. `a`, `b`, `c` and `d` are kernel parameters and are not counted in the bytes read and written. Each multiplication and each addition counts as one operation.
 
       ```cpp
       // kernel A
