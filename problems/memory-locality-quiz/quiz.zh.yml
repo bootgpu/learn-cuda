@@ -76,17 +76,17 @@ questions:
           __shared__ float s[64];               // blockDim.x 不超过 64
           int t = threadIdx.x;
           int i = blockIdx.x * blockDim.x + t;
-          s[t] = a[i];
-          a[i] = s[blockDim.x - 1 - t];
+          s[t] = a[i];                          // ①
+          a[i] = s[blockDim.x - 1 - t];         // ②
       }
       ```
 
-      `s[t] = a[i];` 和 `a[i] = s[blockDim.x - 1 - t];` 这两行之间没有任何同步。下面哪些说法是对的？
+      ① 和 ② 两行之间没有任何同步。下面哪些说法是对的？
     options:
-      - block 取 64 个线程时，在两行之间加 `__syncthreads()`，结果就对了
-      - block 取 64 个线程时，在两行之间加 `__syncwarp()`，结果也对
+      - block 取 64 个线程时，在 ①、② 之间加 `__syncthreads()`，结果就对了
+      - block 取 64 个线程时，在 ①、② 之间加 `__syncwarp()`，结果也对
       - block 取 32 个线程时，整个 block 只有一个 warp，什么都不加，结果也对
-      - block 取 32 个线程时，在两行之间加 `__syncwarp()`，结果就对了
+      - block 取 32 个线程时，在 ①、② 之间加 `__syncwarp()`，结果就对了
     explanation: 线程 t 要读的 `s[blockDim.x - 1 - t]` 是另一个线程写的，读之前必须等它写完。block 取 64 个线程时，线程 0 读的是线程 63 写的，两者在不同的 warp 里，`__syncwarp()` 只同步一个 warp，管不到别的 warp，要用 `__syncthreads()`。block 取 32 个线程时，所有线程同属一个 warp，但从 Volta 起，同一个 warp 的线程也不保证步调一致，什么都不加仍可能读到旧数；加 `__syncwarp()` 就够了，加 `__syncthreads()` 当然也行。
 
   - id: missing-second-barrier

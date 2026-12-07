@@ -87,17 +87,17 @@ questions:
           __shared__ float s[64];               // blockDim.x is at most 64
           int t = threadIdx.x;
           int i = blockIdx.x * blockDim.x + t;
-          s[t] = a[i];
-          a[i] = s[blockDim.x - 1 - t];
+          s[t] = a[i];                          // ①
+          a[i] = s[blockDim.x - 1 - t];         // ②
       }
       ```
 
-      There is no synchronization between the lines `s[t] = a[i];` and `a[i] = s[blockDim.x - 1 - t];`. Which statements are correct?
+      There is no synchronization between lines ① and ②. Which statements are correct?
     options:
-      - With 64-thread blocks, adding `__syncthreads()` between the two lines makes the result correct
-      - With 64-thread blocks, adding `__syncwarp()` between the two lines also makes it correct
+      - With 64-thread blocks, adding `__syncthreads()` between ① and ② makes the result correct
+      - With 64-thread blocks, adding `__syncwarp()` between ① and ② also makes it correct
       - With 32-thread blocks, the block is a single warp, so the result is correct with nothing added
-      - With 32-thread blocks, adding `__syncwarp()` between the two lines makes the result correct
+      - With 32-thread blocks, adding `__syncwarp()` between ① and ② makes the result correct
     answers: [0, 3]
     explanation: The value `s[blockDim.x - 1 - t]` that thread t reads was written by another thread, so it has to wait for that write. With 64-thread blocks, thread 0 reads what thread 63 wrote, and the two are in different warps; `__syncwarp()` only synchronizes one warp, so `__syncthreads()` is needed. With 32-thread blocks all threads are in one warp, but since Volta the threads of a warp are not guaranteed to run in step, so with nothing added a thread can still read a stale value; `__syncwarp()` is enough, and `__syncthreads()` works too.
 
