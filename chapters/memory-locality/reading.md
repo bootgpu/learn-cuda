@@ -1,3 +1,6 @@
+<!-- prettier-ignore -->
+::youtube[Chapter 5 video: Shared Memory & Tiled Matrix Multiplication]{id="80Mh-27rvZs"}
+
 This page lists what you should be able to do after this chapter, plus the rules, formulas and code to look up while solving the problems. The judge runs on a T4 GPU; its parameters are in the last section.
 
 ## What You Should Be Able to Do
@@ -63,8 +66,8 @@ Scope decides how many copies a variable has. For example, launching 4000 blocks
 Shared memory can't hold a whole matrix, so the dot product is split into segments: each phase loads one tile and computes one segment.
 
 ```
-block of P = Σ (block of M × block of N)     one term per phase
-phases     = n / T                           T is the tile width; round up when T doesn't divide n
+tile of P = Σ (tile of M × tile of N)     one term per phase
+phases    = n / T                         T is the tile width; round up when T doesn't divide n
 ```
 
 ::motion{path="learn-cuda/tiled-phases"}
