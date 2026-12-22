@@ -2,6 +2,9 @@ title:
   en: Convolution Filters
   zh: 卷积滤波
 stages:
+  - slug: conv-1d
+    title: { en: 1D Convolution, zh: 一维卷积 }
+    status: wip
   - slug: conv-2d
     title: { en: 2D Convolution, zh: 二维卷积 }
     status: wip

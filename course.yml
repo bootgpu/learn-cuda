@@ -5,8 +5,8 @@ title:
   en: CUDA Parallel Programming
   zh: CUDA 并行编程
 summary:
-  en: "Write CUDA kernels chapter by chapter: from turning a loop into your first kernel to convolution, reduction, prefix sums, sorting and faster matrix multiplication."
-  zh: 一章一章写 CUDA kernel：从把循环改成第一个 kernel，写到卷积、归约、前缀和、排序和更快的矩阵乘。
+  en: "Write CUDA kernels chapter by chapter: from turning a loop into your first kernel to convolution, reduction, prefix sums, sorting, faster matrix multiplication and attention."
+  zh: 一章一章写 CUDA kernel：从把循环改成第一个 kernel，写到卷积、归约、前缀和、排序、更快的矩阵乘和注意力。
 parts:
   - title:
       en: GPU Programming Foundations
@@ -23,11 +23,14 @@ parts:
       zh: 经典并行算法
     chapters:
       - convolution
-      - stencil
       - histogram
       - reduction
       - scan
       - filter
-      - merge
       - sorting
       - matmul-advanced
+  - title:
+      en: Toward LLM Kernels
+      zh: 走向 LLM 内核
+    chapters:
+      - attention
