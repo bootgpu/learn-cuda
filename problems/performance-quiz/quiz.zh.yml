@@ -1,0 +1,118 @@
+questions:
+  - id: coalesced-accesses
+    prompt: |-
+      下面的 kernel 用 32 × 8 的 block 启动，`h`、`w` 都是 32 的倍数，所有数组都来自 `cudaMalloc`：
+
+      ```cpp
+      __global__ void normalize(const float* img, const float* rowMean, const float* colScale,
+                                float* out, float* outT, int h, int w) {
+          __shared__ float tile[8][32];
+          int col = blockIdx.x * 32 + threadIdx.x;
+          int row = blockIdx.y * 8 + threadIdx.y;
+          float v = img[row * w + col];             // ①
+          float m = rowMean[row];                   // ②
+          float s = colScale[col];                  // ③
+          float r = (v - m) * s;
+          tile[threadIdx.y][threadIdx.x] = r;       // ④ 留给后面的步骤用
+          out[row * w + col] = r;                   // ⑤
+          outT[col * h + row] = r;                  // ⑥
+          // ...
+      }
+      ```
+
+      下面哪些是合并的全局内存访问？
+    options:
+      - ① 读 `img`
+      - ② 读 `rowMean`
+      - ③ 读 `colScale`
+      - ④ 写 `tile`
+      - ⑤ 写 `out`
+      - ⑥ 写 `outT`
+    explanation: block 宽 32，一个 warp 的 32 个线程 `row` 相同、`col` 连续。① 和 ⑤ 走的是相邻的 32 个 `float`，128 字节，4 段。③ 用的也是连续的 `col`，4 段。② 全 warp 读同一个 `rowMean[row]`，一个数落在一段里，段数已经最少，也算合并。⑥ 相邻线程隔了 `h` 个 `float`，32 个线程落在 32 个不同的段里，每段只用 4 字节。④ 写的是共享内存；合并说的是全局内存的访问怎么并成段，共享内存谈不上合并，它要看的是 bank 冲突，同一行上 `threadIdx.x` 连续的线程落在不同的 bank 上。
+
+  - id: block-width-segments
+    prompt: |-
+      一个 kernel 读 `img[row * width + col]`，其中 `col = blockIdx.x * blockDim.x + threadIdx.x`、`row = blockIdx.y * blockDim.y + threadIdx.y`。`width` 是 8 的倍数，`img` 来自 `cudaMalloc`。每个 block 都是 256 个线程，只改形状。线程编进 warp 时 `threadIdx.x` 先变。请根据上述内容，回答下列问题，要求按顺序填四个数，用逗号隔开。block 的形状如下时，block 里第一个 warp 执行这一句读，要搬几段 32 字节？
+
+      1. 32 × 8（`blockDim.x` = 32）
+      2. 16 × 16
+      3. 8 × 32
+      4. 4 × 64
+    explanation: 第一个 warp 的 32 个线程占 32 ÷ `blockDim.x` 行，每行 `blockDim.x` 个 `float`。`width` 是 8 的倍数，每行的起点都落在 32 字节的整数倍上。宽 32 是 1 行 128 字节，4 段。宽 16 是 2 行，每行 64 字节、2 段，共 4 段。宽 8 是 4 行，每行正好 1 段，共 4 段。宽 4 是 8 行，每行只有 16 字节，可每行还是要单独搬一段，共 8 段，每段只用了一半，搬的字节是其他形状的两倍。只要 block 的一行能填满整段，段数就不变；窄到不满一段，才开始浪费。
+
+  - id: bank-row-width
+    prompt: |-
+      kernel 里声明了 `__shared__ float tile[32][W];`，一个 warp 执行 `float v = tile[threadIdx.x][k];`，`threadIdx.x` 取 0 到 31，`k` 全 warp 相同。请根据上述内容，回答下列问题，要求按顺序填四个数，用逗号隔开。W 取下面的值时，同一个 bank 上最多排了几个线程？
+
+      1. 32
+      2. 36
+      3. 48
+      4. 65
+    explanation: 线程 t 读的是第 t × W + k 个字，bank 号是这个编号除以 32 的余数。要看的只是相邻线程隔多远，也就是 W 除以 32 的余数。W = 32 余 0，32 个线程全落在同一个 bank 上，排 32 个。W = 36 余 4，每隔 8 个线程 bank 号就转回原处，t、t + 8、t + 16、t + 24 共用一个 bank，排 4 个。W = 48 余 16，整个 warp 只用到两个 bank，各排 16 个。W = 65 是 64 列数据加 1 列补列，余 1，32 个线程落在 32 个不同的 bank 上，完全不冲突。
+
+  - id: float4-alignment
+    prompt: |-
+      `x` 来自 `cudaMalloc`，起点是 256 字节的整数倍。kernel 里这样读：
+
+      ```cpp
+      float4 v = reinterpret_cast<const float4*>(x + k)[threadIdx.x];
+      ```
+
+      k 取下面哪些值时，这一句能正常运行？
+    options:
+      - k = 2
+      - k = 4
+      - k = 6
+      - k = 12
+    explanation: 一个 `float4` 是 16 字节，按 `float4` 读，地址必须是 16 的整数倍。`x + k` 离起点 k × 4 字节，只有 k 是 4 的倍数时才是 16 的整数倍。k = 4、k = 12 没问题。k = 2、k = 6 离起点 8、24 字节，是 8 的倍数，却不是 16 的倍数；在 T4 上 kernel 直接报 misaligned address 错误停下。不是变慢，是根本跑不了。
+
+  - id: coarsening-index
+    prompt: |-
+      每个线程在循环 `for (int j = 0; j < 4; ++j) s += x[...];` 里处理 `x` 的 4 个元素。`i = blockIdx.x * blockDim.x + threadIdx.x`，`T = gridDim.x * blockDim.x` 是线程总数，`x` 正好有 4T 个元素。下面每种下标都让每个元素恰好被读一次。用哪些下标时，同一圈 j 里一个 warp 的 32 次读是合并的？
+    options:
+      - "`x[4 * i + j]`"
+      - "`x[j * T + i]`"
+      - "`x[blockIdx.x * blockDim.x * 4 + j * blockDim.x + threadIdx.x]`"
+      - "`x[blockIdx.x * blockDim.x * 4 + threadIdx.x * 4 + j]`"
+    explanation: 只看同一圈 j，相邻线程的下标隔多远。第二种相邻线程隔 1，每一圈整个 grid 读一段连续的数，一个 warp 4 段。第三种先把 `x` 按 block 分成一大块一大块，每块 4 × `blockDim.x` 个；每一圈 block 读自己那块里连续的一段，相邻线程还是隔 1，也是合并的。第一种和第四种是同一个顺序的两种写法：线程 t 读自己连续的 4 个数，相邻线程隔 4，一个 warp 同一圈的 32 次读散在 128 个 `float` 上，16 段，每段只用了四分之一。
+
+  - id: register-tile-fetches
+    prompt: |-
+      分块矩阵乘法里，每个线程算 P 的一个小块。每一步 k，线程先从共享内存把这一步要用的数取进寄存器：小块每一行要 M 的一个数，每一列要 N 的一个数。然后小块里每个元素做一次乘加。请根据上述内容，回答下列问题，要求按顺序填两个数，用逗号隔开。小块如下时，平均每次乘加要从共享内存取几个数？
+
+      1. 1 行 4 列
+      2. 2 行 4 列
+    explanation: 每一步取（行数 + 列数）个数，做 行数 × 列数 次乘加。1 × 4 取 1 + 4 = 5 个数，做 4 次乘加，每次 1.25 个。2 × 4 取 2 + 4 = 6 个数，做 8 次乘加，每次 0.75 个。每个线程只算一个元素时是每次 2 个；小块越大，取来的一个数分给越多次乘加。代价是寄存器：小块的累加值，加上这一步取来的数，都放在每个线程自己的寄存器里。
+
+  - id: unroll-local-array
+    prompt: |-
+      分块矩阵乘法里，每个线程算 P 的一个 4 × 4 小块：
+
+      ```cpp
+      float acc[4][4] = {};
+      for (int k = 0; k < K; ++k) {
+          float a[4], b[4];
+          // ……从共享内存取 a、b……
+          for (int i = 0; i < 4; ++i)
+              for (int j = 0; j < 4; ++j)
+                  acc[i][j] += a[i] * b[j];
+      }
+      ```
+
+      做了下面哪些改动后，数组放在寄存器里，而不是局部内存里？
+    options:
+      - "两层内循环前面都加 `#pragma unroll`"
+      - "两层内循环前面都加 `#pragma unroll 1`"
+      - "小块的行数改由 kernel 参数 `rows`（不超过 4）决定，按行走的循环都写成 `i < rows`"
+      - "换一个 kernel：每个线程给自己负责的 64 个数做直方图，数组是 `float bins[16]`，写 `bins[key[t] & 15] += 1.0f`"
+      - "小块改成 2 × 2，不写循环，直接写四句，从 `acc[0][0] += a[0] * b[0];` 到 `acc[1][1] += a[1] * b[1];`"
+    explanation: 寄存器不能用变量当下标，数组要放进寄存器，每个下标在编译时都得是常数。`#pragma unroll` 把循环体复制 4 份，`i`、`j` 变成 0、1、2、3；手写四句，下标本来就是常数。`#pragma unroll 1` 不许展开，`i`、`j` 还是变量。圈数是参数 `rows` 时，编译器不知道该复制几份。`key[t] & 15` 来自数据，运行时才知道。这三种的数组都落到局部内存，`nvcc -Xptxas -v` 会显示不为 0 的 stack frame。什么都不写时，像 4 这样的小常数圈数，编译器一般会自己展开。很小的数组，编译器有时也能把变量下标救回来，但不能指望。
+
+  - id: double-buffer-barrier
+    prompt: 分块矩阵乘法原来每个阶段有两道 `__syncthreads()`：一道在一块搬完之后，一道在这一块用完、下一块搬进来覆盖它之前。现在改成双缓冲：共享内存里放两份块，这一阶段用一份算，同时把下一阶段的数搬进另一份。下面哪些说法是对的？
+    options:
+      - 「这一块用完、下一块覆盖它之前」那道可以去掉
+      - 「一块搬完之后」那道也可以去掉
+      - 每个 block 用的共享内存翻倍
+      - 每个数从全局内存读的次数减半
+    explanation: 覆盖之前那道屏障，防的是下一块写进来时，别的线程还在用旧数。双缓冲时下一块搬进另一份，不会覆盖这一阶段正在用的数。一份缓冲要到下一阶段才会被重新写，那时剩下的那道屏障已经保证大家都用完了它。所以这道（先读后写）可以去掉。搬完之后那道还得留着：乘加用的是别的线程搬来的数，读之前必须都搬到位（先写后读）。放两份块，共享内存就翻倍。每个数从全局内存读的次数不变；变的是搬数和计算叠在一起做，还少了一道屏障。

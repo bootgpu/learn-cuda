@@ -1,0 +1,135 @@
+questions:
+  - id: coalesced-accesses
+    type: multiple
+    prompt: |-
+      The kernel below is launched with 32 × 8 blocks. `h` and `w` are multiples of 32, and every array comes from `cudaMalloc`:
+
+      ```cpp
+      __global__ void normalize(const float* img, const float* rowMean, const float* colScale,
+                                float* out, float* outT, int h, int w) {
+          __shared__ float tile[8][32];
+          int col = blockIdx.x * 32 + threadIdx.x;
+          int row = blockIdx.y * 8 + threadIdx.y;
+          float v = img[row * w + col];             // ①
+          float m = rowMean[row];                   // ②
+          float s = colScale[col];                  // ③
+          float r = (v - m) * s;
+          tile[threadIdx.y][threadIdx.x] = r;       // ④ used by later steps
+          out[row * w + col] = r;                   // ⑤
+          outT[col * h + row] = r;                  // ⑥
+          // ...
+      }
+      ```
+
+      Which of these are coalesced global memory accesses?
+    options:
+      - ① reading `img`
+      - ② reading `rowMean`
+      - ③ reading `colScale`
+      - ④ writing `tile`
+      - ⑤ writing `out`
+      - ⑥ writing `outT`
+    answers: [0, 1, 2, 4]
+    explanation: A block is 32 wide, so the 32 threads of a warp share one `row`, and `col` runs over 32 consecutive values. ① and ⑤ go through 32 adjacent `float`s, 128 bytes, 4 segments. ③ also uses consecutive `col`, 4 segments. ② has every thread of the warp reading the same `rowMean[row]`, one value in one segment, which is as few as it gets, so it counts as coalesced too. ⑥ has adjacent threads `h` `float`s apart, so 32 threads touch 32 different segments, each used for only 4 bytes. ④ writes shared memory; coalescing is about how global memory accesses are grouped into segments, so it doesn't apply. What matters for shared memory is bank conflicts, and threads in the same row with consecutive `threadIdx.x` hit different banks.
+
+  - id: block-width-segments
+    type: blank
+    prompt: |-
+      A kernel reads `img[row * width + col]`, where `col = blockIdx.x * blockDim.x + threadIdx.x` and `row = blockIdx.y * blockDim.y + threadIdx.y`. `width` is a multiple of 8 and `img` comes from `cudaMalloc`. Every block has 256 threads; only the shape changes. Threads go into warps with `threadIdx.x` changing fastest. Based on the above, answer the questions below, entering four numbers in order, separated by commas. For the first warp of a block, how many 32-byte segments does this read move when the block shape is:
+
+      1. 32 × 8 (`blockDim.x` = 32)?
+      2. 16 × 16?
+      3. 8 × 32?
+      4. 4 × 64?
+    accept: { sequence: [4, 4, 4, 8] }
+    explanation: The 32 threads of the first warp cover 32 ÷ `blockDim.x` rows, each `blockDim.x` `float`s long. Because `width` is a multiple of 8, every row starts on a 32-byte boundary. A width of 32 is one row of 128 bytes, 4 segments. A width of 16 is 2 rows of 64 bytes, 2 segments each, 4 in all. A width of 8 is 4 rows of exactly one segment each, 4 in all. A width of 4 is 8 rows of only 16 bytes each, but each row still needs a segment of its own, so 8 segments, each only half used, twice the bytes of the other shapes. As long as a row of the block fills whole segments, the number of segments doesn't change; once it gets narrower than a segment, the waste starts.
+
+  - id: bank-row-width
+    type: blank
+    prompt: |-
+      A kernel declares `__shared__ float tile[32][W];`, and a warp runs `float v = tile[threadIdx.x][k];`, with `threadIdx.x` from 0 to 31 and the same `k` for the whole warp. Based on the above, answer the questions below, entering four numbers in order, separated by commas. What is the largest number of threads that land on the same bank when W is:
+
+      1. 32?
+      2. 36?
+      3. 48?
+      4. 65?
+    accept: { sequence: [32, 4, 16, 1] }
+    explanation: Thread t reads word t × W + k, and its bank is that number's remainder when divided by 32. Only how far apart neighbors are matters, which is W's remainder by 32. W = 32 gives remainder 0, so all 32 threads land on the same bank and queue up 32 deep. W = 36 gives 4, so every 8 threads the bank comes back around, and t, t + 8, t + 16, t + 24 share one bank, 4 deep. W = 48 gives 16, so the warp only ever uses two banks, 16 deep each. W = 65 is 64 columns of data plus 1 column of padding, with remainder 1, so the 32 threads land on 32 different banks with no conflict at all.
+
+  - id: float4-alignment
+    type: multiple
+    prompt: |-
+      `x` comes from `cudaMalloc`, so its start is a multiple of 256 bytes. A kernel reads:
+
+      ```cpp
+      float4 v = reinterpret_cast<const float4*>(x + k)[threadIdx.x];
+      ```
+
+      For which values of k does this line run without errors?
+    options:
+      - k = 2
+      - k = 4
+      - k = 6
+      - k = 12
+    answers: [1, 3]
+    explanation: A `float4` is 16 bytes, and the address of a `float4` read must be a multiple of 16. `x + k` is k × 4 bytes past the start, so it is a multiple of 16 only when k is a multiple of 4. k = 4 and k = 12 are fine. k = 2 and k = 6 are 8 and 24 bytes past the start, multiples of 8 but not of 16; on the T4 the kernel stops with a misaligned address error. It is not just slower, it doesn't run at all.
+
+  - id: coarsening-index
+    type: multiple
+    prompt: |-
+      Each thread handles 4 elements of `x` in the loop `for (int j = 0; j < 4; ++j) s += x[...];`. Here `i = blockIdx.x * blockDim.x + threadIdx.x`, `T = gridDim.x * blockDim.x` is the total number of threads, and `x` has exactly 4T elements. Each index below has every element read exactly once. With which of them are a warp's 32 reads in the same round j coalesced?
+    options:
+      - "`x[4 * i + j]`"
+      - "`x[j * T + i]`"
+      - "`x[blockIdx.x * blockDim.x * 4 + j * blockDim.x + threadIdx.x]`"
+      - "`x[blockIdx.x * blockDim.x * 4 + threadIdx.x * 4 + j]`"
+    answers: [1, 2]
+    explanation: Look at one round j and ask how far apart the indexes of neighboring threads are. In the second, neighbors are 1 apart, and each round the whole grid reads one consecutive stretch, 4 segments per warp. The third splits `x` into one big piece of 4 × `blockDim.x` per block, and each round the block reads one consecutive stretch of its piece; neighbors are still 1 apart, so it is coalesced too. The first and the fourth are the same order written two ways. Thread t reads its own 4 consecutive values, so neighbors are 4 apart, and a warp's 32 reads in one round spread over 128 `float`s, 16 segments, each only a quarter used.
+
+  - id: register-tile-fetches
+    type: blank
+    prompt: |-
+      In a tiled matrix multiplication, each thread computes a small tile of P. At each step k, the thread first takes the values it needs from shared memory into registers: one value of M for each row of its tile and one value of N for each column. Then it does one multiply-add for every element of its tile. Based on the above, answer the questions below, entering two numbers in order, separated by commas. On average, how many values per multiply-add come from shared memory when the tile is:
+
+      1. 1 row by 4 columns?
+      2. 2 rows by 4 columns?
+    accept: { sequence: [1.25, 0.75] }
+    explanation: Each step takes (rows + columns) values and does rows × columns multiply-adds. A 1 × 4 tile takes 1 + 4 = 5 values for 4 multiply-adds, 1.25 each. A 2 × 4 tile takes 2 + 4 = 6 values for 8 multiply-adds, 0.75 each. With one element per thread it is 2 values per multiply-add; a bigger tile spreads each value over more multiply-adds. The price is registers. The tile's running sums, plus the values taken this step, all stay in each thread's registers.
+
+  - id: unroll-local-array
+    type: multiple
+    prompt: |-
+      In a tiled matrix multiplication, each thread computes a 4 × 4 tile of P:
+
+      ```cpp
+      float acc[4][4] = {};
+      for (int k = 0; k < K; ++k) {
+          float a[4], b[4];
+          // ... take a and b from shared memory ...
+          for (int i = 0; i < 4; ++i)
+              for (int j = 0; j < 4; ++j)
+                  acc[i][j] += a[i] * b[j];
+      }
+      ```
+
+      With which of these changes do the arrays live in registers rather than local memory?
+    options:
+      - "Put `#pragma unroll` before both inner loops"
+      - "Put `#pragma unroll 1` before both inner loops"
+      - "The number of rows in the tile comes from a kernel parameter `rows` (at most 4), so the loops over rows are written `i < rows`"
+      - "A different kernel: each thread builds a histogram of its own 64 values with `float bins[16]` and `bins[key[t] & 15] += 1.0f`"
+      - "The tile becomes 2 × 2 and is written out with no loops, four lines from `acc[0][0] += a[0] * b[0];` to `acc[1][1] += a[1] * b[1];`"
+    answers: [0, 4]
+    explanation: Registers can't be indexed by a variable, so an array can stay in registers only if every index is a constant at compile time. `#pragma unroll` copies the loop body 4 times, and `i` and `j` become 0, 1, 2, 3; writing it out by hand gives constants directly. `#pragma unroll 1` forbids unrolling, so `i` and `j` stay variables. When the count is the parameter `rows`, the compiler doesn't know how many times to copy the body. `key[t] & 15` comes from the data and is only known at run time. In those three the arrays go to local memory, and `nvcc -Xptxas -v` reports a nonzero stack frame for them. With no pragma at all, a small constant count like 4 is usually unrolled by the compiler on its own. For very small arrays the compiler can sometimes rescue a variable index too, but you can't count on it.
+
+  - id: double-buffer-barrier
+    type: multiple
+    prompt: |-
+      The tiled matrix multiplication has two `__syncthreads()` per phase, one after a tile has been copied in, and one after the tile has been used and before the next one is copied over it. Now it switches to double buffering: shared memory holds two copies of the tile, and while one copy is used for this phase, the next phase's values are copied into the other. Which statements are correct?
+    options:
+      - The barrier between using a tile and copying the next one over it can go
+      - The barrier after a tile has been copied in can go too
+      - Each block uses twice as much shared memory
+      - Each value is read from global memory half as many times
+    answers: [0, 2]
+    explanation: The barrier before copying over a tile is there because the next copy would overwrite values other threads are still using. With double buffering, the next copy goes into the other buffer, so it can't overwrite this phase's values. A buffer is written again only in the next phase, after the remaining barrier, and that barrier already makes sure everyone is done with it. So that barrier (the write-after-read one) goes. The barrier after copying is still needed, because the multiply-adds use values copied by other threads, and they must be in place before anyone reads them (the read-after-write one). Two copies of the tile mean twice the shared memory. Each value is still read from global memory the same number of times; what changes is that the copy overlaps the arithmetic and one barrier is gone.
