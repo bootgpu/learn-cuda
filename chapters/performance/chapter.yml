@@ -4,20 +4,20 @@ title:
 stages:
   - slug: performance-quiz
     title: { en: Chapter Notes and Quiz, zh: 本章学习资料和测验 }
-    status: draft
+    status: published
     summary:
       en: Coalescing and segment counts, bank conflicts and padding, float4 alignment, coarsened indexes, per-thread tiles, local arrays in registers, and the barrier double buffering removes.
       zh: 哪些全局内存访问是合并的、一个 warp 搬几段，bank 冲突与补列，float4 的对齐，粗化后的下标，每个线程算一小块，局部数组什么时候放在寄存器里，以及双缓冲去掉的是哪道屏障。
   - slug: audio-gain
     title: { en: Audio Gain, zh: 音量增益 }
-    status: draft
+    status: published
     difficulty: easy
     summary:
       en: Read and write four samples at a time with float4, and handle the last one to three samples that do not fill a float4.
       zh: 用 float4 一次读写四个采样，凑不满一个 float4 的最后一到三个采样另外处理。
   - slug: similarity-scores
     title: { en: Similarity Scores, zh: 相似度打分 }
-    status: draft
+    status: published
     difficulty: medium
     summary:
       en: "Tiled A · Bᵀ with B stored by rows: corner-turn B's tile so its loads coalesce, and pad it against bank conflicts."
