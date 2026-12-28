@@ -39,14 +39,12 @@ questions:
     type: single
     prompt: A GPU program launches exactly as many threads as the GPU has cores. Measurements show the cores often sit idle with nothing to do. What is the most likely reason?
     options:
-      - Each core is small, so one operation takes a long time
       - Too many threads, so the cores are busy switching between them
-      - The clock speed is low, so every instruction runs slowly
       - Too few threads to switch to while one waits on memory
-    answer: 3
+      - The clock speed is low, so every instruction runs slowly
+    answer: 1
     feedback:
-      0: Slow computation keeps a core busy; it does not leave it idle.
-      1: As many threads as cores is not many; and switching threads is exactly how the GPU fills the waiting time.
+      0: As many threads as cores is not many; and switching threads is exactly how the GPU fills the waiting time.
       2: Slow instructions keep a core busy; they do not leave it idle.
     explanation: A thread that fetches data from GPU memory often waits a long time. With many threads, the core switches to another one while it waits. With only one thread per core, when that thread waits, the core has no other thread to switch to and sits idle. Only with enough threads is the waiting hidden.
 
