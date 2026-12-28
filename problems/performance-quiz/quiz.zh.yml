@@ -32,7 +32,7 @@ questions:
 
   - id: block-width-segments
     prompt: |-
-      一个 kernel 读 `img[row * width + col]`，其中 `col = blockIdx.x * blockDim.x + threadIdx.x`、`row = blockIdx.y * blockDim.y + threadIdx.y`。`width` 是 8 的倍数，`img` 来自 `cudaMalloc`。每个 block 都是 256 个线程，只改形状。线程编进 warp 时 `threadIdx.x` 先变。请根据上述内容，回答下列问题，要求按顺序填四个数，用逗号隔开。block 的形状如下时，block 里第一个 warp 执行这一句读，要搬几段 32 字节？
+      一个 kernel 读 `float` 数组 `img[row * width + col]`，其中 `col = blockIdx.x * blockDim.x + threadIdx.x`、`row = blockIdx.y * blockDim.y + threadIdx.y`。`width` 是 8 的倍数，`img` 来自 `cudaMalloc`。每个 block 都是 256 个线程，只改形状。线程编进 warp 时 `threadIdx.x` 先变。请根据上述内容，回答下列问题，要求按顺序填四个数，用逗号隔开。block 的形状如下时，block 里第一个 warp 执行这一句读，要搬几段 32 字节？
 
       1. 32 × 8（`blockDim.x` = 32）
       2. 16 × 16
@@ -42,13 +42,12 @@ questions:
 
   - id: bank-row-width
     prompt: |-
-      kernel 里声明了 `__shared__ float tile[32][W];`，一个 warp 执行 `float v = tile[threadIdx.x][k];`，`threadIdx.x` 取 0 到 31，`k` 全 warp 相同。请根据上述内容，回答下列问题，要求按顺序填四个数，用逗号隔开。W 取下面的值时，同一个 bank 上最多排了几个线程？
+      第 5 章的分块矩阵乘法用 32 × 32 的 block。N 按列存，搬 N 的那一句转角以后写成 `tileN[threadIdx.x][threadIdx.y] = …`。一个 warp 里 `threadIdx.y` 相同、`threadIdx.x` 从 0 到 31，写的是 `tileN` 同一列上的 32 个数。请根据上述内容，回答下列问题，要求按顺序填三个数，用逗号隔开。`tileN` 声明成下面的大小时，同一个 bank 上最多排了几个线程？
 
-      1. 32
-      2. 36
-      3. 48
-      4. 65
-    explanation: 线程 t 读的是第 t × W + k 个字，bank 号是这个编号除以 32 的余数。要看的只是相邻线程隔多远，也就是 W 除以 32 的余数。W = 32 余 0，32 个线程全落在同一个 bank 上，排 32 个。W = 36 余 4，每隔 8 个线程 bank 号就转回原处，t、t + 8、t + 16、t + 24 共用一个 bank，排 4 个。W = 48 余 16，整个 warp 只用到两个 bank，各排 16 个。W = 65 是 64 列数据加 1 列补列，余 1，32 个线程落在 32 个不同的 bank 上，完全不冲突。
+      1. `__shared__ float tileN[32][32];`
+      2. `__shared__ float tileN[32][33];`（补一列）
+      3. `__shared__ float tileN[32][34];`（补两列）
+    explanation: 每行 W 个字时，线程 `threadIdx.x` = t 写的是第 t × W + `threadIdx.y` 个字。t 每多 1，编号多 W，bank 号挪 W 除以 32 的余数个。W = 32 挪 0 个，32 个线程全在同一个 bank 上，排 32 个。W = 33 挪 1 个，32 个线程落在 32 个不同的 bank 上，每个 bank 1 个，不冲突。W = 34 挪 2 个，挪到第 16 个线程正好绕回一圈：t 和 t + 16 落在同一个 bank 上，整个 warp 只用到 16 个 bank，各排 2 个。补一列就够了，补两列反而又有冲突。
 
   - id: float4-alignment
     prompt: |-

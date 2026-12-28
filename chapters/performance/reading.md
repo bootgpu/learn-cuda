@@ -87,6 +87,8 @@ __shared__ float tileN[T][T + 1];  // the extra column holds no data
 
 Padding only changes the declaration; every `tileN[r][c]` stays as it is. The cost is one extra word of shared memory per row.
 
+In general, with W words per row, each step down a row shifts the bank by W % 32. When a warp reads or writes one column, step through the 32 threads by that amount and count which banks they land on.
+
 ## float4
 
 `float4` packs 4 adjacent `float`s into one 16-byte value, so one instruction reads or writes 4 numbers. Use the pointer as a `float4` pointer, and each step of the index moves 4 `float`s along. Vector addition from the video:

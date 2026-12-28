@@ -35,7 +35,7 @@ questions:
   - id: block-width-segments
     type: blank
     prompt: |-
-      A kernel reads `img[row * width + col]`, where `col = blockIdx.x * blockDim.x + threadIdx.x` and `row = blockIdx.y * blockDim.y + threadIdx.y`. `width` is a multiple of 8 and `img` comes from `cudaMalloc`. Every block has 256 threads; only the shape changes. Threads go into warps with `threadIdx.x` changing fastest. Based on the above, answer the questions below, entering four numbers in order, separated by commas. For the first warp of a block, how many 32-byte segments does this read move when the block shape is:
+      A kernel reads the `float` array `img[row * width + col]`, where `col = blockIdx.x * blockDim.x + threadIdx.x` and `row = blockIdx.y * blockDim.y + threadIdx.y`. `width` is a multiple of 8 and `img` comes from `cudaMalloc`. Every block has 256 threads; only the shape changes. Threads go into warps with `threadIdx.x` changing fastest. Based on the above, answer the questions below, entering four numbers in order, separated by commas. For the first warp of a block, how many 32-byte segments does this read move when the block shape is:
 
       1. 32 × 8 (`blockDim.x` = 32)?
       2. 16 × 16?
@@ -47,14 +47,13 @@ questions:
   - id: bank-row-width
     type: blank
     prompt: |-
-      A kernel declares `__shared__ float tile[32][W];`, and a warp runs `float v = tile[threadIdx.x][k];`, with `threadIdx.x` from 0 to 31 and the same `k` for the whole warp. Based on the above, answer the questions below, entering four numbers in order, separated by commas. What is the largest number of threads that land on the same bank when W is:
+      The tiled matrix multiplication from Chapter 5 uses 32 × 32 blocks. N is stored column by column, so after corner turning, the line that loads N writes `tileN[threadIdx.x][threadIdx.y] = …`. In a warp, `threadIdx.y` is the same and `threadIdx.x` runs from 0 to 31, so the warp writes 32 values in one column of `tileN`. Based on the above, answer the questions below, entering three numbers in order, separated by commas. What is the largest number of threads that land on the same bank when `tileN` is declared as:
 
-      1. 32?
-      2. 36?
-      3. 48?
-      4. 65?
-    accept: { sequence: [32, 4, 16, 1] }
-    explanation: Thread t reads word t × W + k, and its bank is that number's remainder when divided by 32. Only how far apart neighbors are matters, which is W's remainder by 32. W = 32 gives remainder 0, so all 32 threads land on the same bank and queue up 32 deep. W = 36 gives 4, so every 8 threads the bank comes back around, and t, t + 8, t + 16, t + 24 share one bank, 4 deep. W = 48 gives 16, so the warp only ever uses two banks, 16 deep each. W = 65 is 64 columns of data plus 1 column of padding, with remainder 1, so the 32 threads land on 32 different banks with no conflict at all.
+      1. `__shared__ float tileN[32][32];`?
+      2. `__shared__ float tileN[32][33];` (one column of padding)?
+      3. `__shared__ float tileN[32][34];` (two columns of padding)?
+    accept: { sequence: [32, 1, 2] }
+    explanation: With W words per row, thread `threadIdx.x` = t writes word t × W + `threadIdx.y`. Each step in t adds W to the word index, so the bank shifts by W's remainder by 32. W = 32 shifts by 0: all 32 threads land on one bank and queue up 32 deep. W = 33 shifts by 1: the 32 threads land on 32 different banks, one each, no conflict. W = 34 shifts by 2: after 16 threads the bank wraps all the way around, so t and t + 16 share a bank; the warp uses only 16 banks, 2 deep each. One column of padding is enough; two columns bring conflicts back.
 
   - id: float4-alignment
     type: multiple
