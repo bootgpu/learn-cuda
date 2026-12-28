@@ -38,13 +38,45 @@ Example from the video: the Chapter 3 matrix multiplication with 32 × 32 blocks
 
 - Reading `N[k * n + col]`: adjacent indices, 4 segments, coalesced.
 - Reading `M[row * n + k]`: the whole warp reads one value, 1 segment.
-- With N stored column-major, row r, column c sits at index c × n + r, and reading `N[col * n + k]` puts neighbouring threads n values apart: 32 segments, each used for only 4 bytes.
+- With N stored column-major, row r, column c sits at index c × (number of rows) + r, which is c × n + r for a square matrix, and reading `N[col * n + k]` puts neighbouring threads n values apart: 32 segments, each used for only 4 bytes.
 
 When an access isn't coalesced, there are three fixes: change which thread handles which data, so that neighbouring threads access neighbouring addresses; change how the data is stored, for example convert it to row-major first; or load it into shared memory with coalesced reads, then take the values from shared memory in the order the computation needs.
 
 ## Corner Turning
 
-The line that loads N in the Chapter 5 tiled kernel:
+The Chapter 5 tiled kernel (n × n square matrices):
+
+```cpp
+constexpr int T = 32;  // tile width
+
+__global__ void tiledMatMulKernel(const float* M, const float* N, float* P, int n) {
+    __shared__ float tileM[T][T];
+    __shared__ float tileN[T][T];
+
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    int tx = threadIdx.x, ty = threadIdx.y;
+    float sum = 0.0f;
+
+    for (int phase = 0; phase < (n + T - 1) / T; ++phase) {
+        int mCol = phase * T + tx;  // column of M to load
+        if (row < n && mCol < n) tileM[ty][tx] = M[row * n + mCol];
+        else tileM[ty][tx] = 0.0f;
+        int nRow = phase * T + ty;  // row of N to load
+        if (nRow < n && col < n) tileN[ty][tx] = N[nRow * n + col];
+        else tileN[ty][tx] = 0.0f;
+        __syncthreads();  // wait until every thread has loaded, then read
+
+        for (int k = 0; k < T; ++k) {
+            sum += tileM[ty][k] * tileN[k][tx];
+        }
+        __syncthreads();  // wait until every thread is done, then load the next tiles
+    }
+    if (row < n && col < n) P[row * n + col] = sum;
+}
+```
+
+The line that loads N, with `nRow` substituted in:
 
 ```cpp
 tileN[ty][tx] = N[(phase * T + ty) * n + col];
@@ -56,6 +88,15 @@ Within a warp, `ty` is the same and `tx` goes up by 1, so the warp loads neighbo
 
 ```cpp
 sum += tileM[ty][k] * tileN[k][tx];
+```
+
+With N column-major, the two lines that load N become (the tile's first column is `blockIdx.x * T`):
+
+```cpp
+int nRow = phase * T + tx;       // row of N to load
+int nCol = blockIdx.x * T + ty;  // column of N to load
+if (nRow < n && nCol < n) tileN[tx][ty] = N[nCol * n + nRow];  // column × rows + row
+else tileN[tx][ty] = 0.0f;
 ```
 
 ::motion{path="learn-cuda/corner-turning"}

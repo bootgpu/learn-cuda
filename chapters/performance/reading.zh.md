@@ -38,13 +38,45 @@
 
 - 读 `N[k * n + col]`：下标相邻，4 段，合并。
 - 读 `M[row * n + k]`：全 warp 读同一个数，1 段。
-- N 改成按列存，第 r 行第 c 列放在下标 c × n + r，读 `N[col * n + k]`：相邻线程隔 n 个数，32 段，每段只用 4 字节。
+- N 改成按列存，第 r 行第 c 列放在下标 c × 行数 + r，方阵就是 c × n + r，读 `N[col * n + k]`：相邻线程隔 n 个数，32 段，每段只用 4 字节。
 
 访问不合并时有三种办法：换线程和数据的对应关系，让相邻线程读相邻地址；换数据的存法，例如先转成按行存；先用合并的方式读进共享内存，再在共享内存里按计算要的顺序取。
 
 ## 转角
 
-第 5 章的分块 kernel 搬 N 的那一句：
+第 5 章的分块 kernel（n × n 方阵）：
+
+```cpp
+constexpr int T = 32;  // 块的边长
+
+__global__ void tiledMatMulKernel(const float* M, const float* N, float* P, int n) {
+    __shared__ float tileM[T][T];
+    __shared__ float tileN[T][T];
+
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    int tx = threadIdx.x, ty = threadIdx.y;
+    float sum = 0.0f;
+
+    for (int phase = 0; phase < (n + T - 1) / T; ++phase) {
+        int mCol = phase * T + tx;  // 要搬的 M 的列号
+        if (row < n && mCol < n) tileM[ty][tx] = M[row * n + mCol];
+        else tileM[ty][tx] = 0.0f;
+        int nRow = phase * T + ty;  // 要搬的 N 的行号
+        if (nRow < n && col < n) tileN[ty][tx] = N[nRow * n + col];
+        else tileN[ty][tx] = 0.0f;
+        __syncthreads();  // 等所有线程搬完，再读
+
+        for (int k = 0; k < T; ++k) {
+            sum += tileM[ty][k] * tileN[k][tx];
+        }
+        __syncthreads();  // 等所有线程用完，再搬下一块
+    }
+    if (row < n && col < n) P[row * n + col] = sum;
+}
+```
+
+搬 N 的那一句，把 `nRow` 代进去是：
 
 ```cpp
 tileN[ty][tx] = N[(phase * T + ty) * n + col];
@@ -56,6 +88,15 @@ tileN[ty][tx] = N[(phase * T + ty) * n + col];
 
 ```cpp
 sum += tileM[ty][k] * tileN[k][tx];
+```
+
+N 按列存时，搬 N 的那两句写成代码（这一块的第一列是 `blockIdx.x * T`）：
+
+```cpp
+int nRow = phase * T + tx;       // 要搬的 N 的行号
+int nCol = blockIdx.x * T + ty;  // 要搬的 N 的列号
+if (nRow < n && nCol < n) tileN[tx][ty] = N[nCol * n + nRow];  // 列号 × 行数 + 行号
+else tileN[tx][ty] = 0.0f;
 ```
 
 ::motion{path="learn-cuda/corner-turning"}
