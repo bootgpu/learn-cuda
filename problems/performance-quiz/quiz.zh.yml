@@ -51,29 +51,30 @@ questions:
 
   - id: float4-alignment
     prompt: |-
-      `float` 数组 `x` 来自 `cudaMalloc`，起点是 256 字节的整数倍。kernel 里这样读：
+      `a` 是一个 `float` 数组，用 `cudaMalloc` 分配，开头 `a[0]` 的地址是 256 的整数倍。kernel 里这样读：
 
       ```cpp
-      float4 v = reinterpret_cast<const float4*>(x + k)[threadIdx.x];
+      const float4* a4 = (const float4*)(a + k);
+      float4 v = a4[threadIdx.x];
       ```
 
-      k 取下面哪些值时，这一句能正常运行？
+      k 取下面哪些值时，这段代码能正常运行？
     options:
       - k = 2
       - k = 4
       - k = 6
       - k = 12
-    explanation: 一个 `float4` 是 16 字节，按 `float4` 读，地址必须是 16 的整数倍。`x + k` 离起点 k × 4 字节，只有 k 是 4 的倍数时才是 16 的整数倍。k = 4、k = 12 没问题。k = 2、k = 6 离起点 8、24 字节，是 8 的倍数，却不是 16 的倍数；在 T4 上 kernel 直接报 misaligned address 错误停下。不是变慢，是根本跑不了。
+    explanation: 一个 `float4` 是 16 字节，按 `float4` 读，地址必须是 16 的整数倍。`a + k` 是 `a[k]` 的地址，一个 `float` 占 4 字节，所以它比 `a[0]` 的地址大 k × 4。`a[0]` 的地址是 256 的倍数，也就是 16 的倍数，所以 `a + k` 对不对齐，只看 k × 4 是不是 16 的倍数，也就是 k 是不是 4 的倍数。`a4[threadIdx.x]` 在这个地址上再往后挪 `threadIdx.x` 个 16 字节，不改变对齐。k = 4、k = 12 时 k × 4 是 16、48，没问题。k = 2、k = 6 时是 8、24，是 8 的倍数，却不是 16 的倍数；在 T4 上 kernel 直接报 misaligned address 错误停下。不是变慢，是根本跑不了。
 
   - id: coarsening-index
     prompt: |-
-      每个线程在循环 `for (int j = 0; j < 4; ++j) s += x[...];` 里处理 `float` 数组 `x` 的 4 个元素。`i = blockIdx.x * blockDim.x + threadIdx.x`，`T = gridDim.x * blockDim.x` 是线程总数，`x` 正好有 4T 个元素。下面每种下标都让每个元素恰好被读一次。用哪些下标时，同一圈 j 里一个 warp 的 32 次读是合并的？
+      每个线程在循环 `for (int j = 0; j < 4; ++j) s += a[...];` 里处理 `float` 数组 `a` 的 4 个元素。`i = blockIdx.x * blockDim.x + threadIdx.x`，`T = gridDim.x * blockDim.x` 是线程总数，`a` 正好有 4T 个元素。下面每种下标都让每个元素恰好被读一次。用哪些下标时，同一圈 j 里一个 warp 的 32 次读是合并的？
     options:
-      - "`x[4 * i + j]`"
-      - "`x[j * T + i]`"
-      - "`x[blockIdx.x * blockDim.x * 4 + j * blockDim.x + threadIdx.x]`"
-      - "`x[blockIdx.x * blockDim.x * 4 + threadIdx.x * 4 + j]`"
-    explanation: 只看同一圈 j，相邻线程的下标隔多远。第二种相邻线程隔 1，每一圈整个 grid 读一段连续的数，一个 warp 4 段。第三种先把 `x` 按 block 分成一大块一大块，每块 4 × `blockDim.x` 个；每一圈 block 读自己那块里连续的一段，相邻线程还是隔 1，也是合并的。第一种和第四种是同一个顺序的两种写法：线程 t 读自己连续的 4 个数，相邻线程隔 4，一个 warp 同一圈的 32 次读散在 128 个 `float` 上，16 段，每段只用了四分之一。
+      - "`a[4 * i + j]`"
+      - "`a[j * T + i]`"
+      - "`a[blockIdx.x * blockDim.x * 4 + j * blockDim.x + threadIdx.x]`"
+      - "`a[blockIdx.x * blockDim.x * 4 + threadIdx.x * 4 + j]`"
+    explanation: 只看同一圈 j，相邻线程的下标隔多远。第二种相邻线程隔 1，每一圈整个 grid 读一段连续的数，一个 warp 4 段。第三种先把 `a` 按 block 分成一大块一大块，每块 4 × `blockDim.x` 个；每一圈 block 读自己那块里连续的一段，相邻线程还是隔 1，也是合并的。第一种和第四种是同一个顺序的两种写法：线程 t 读自己连续的 4 个数，相邻线程隔 4，一个 warp 同一圈的 32 次读散在 128 个 `float` 上，16 段，每段只用了四分之一。
 
   - id: register-tile-fetches
     prompt: |-

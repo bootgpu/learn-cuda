@@ -58,32 +58,33 @@ questions:
   - id: float4-alignment
     type: multiple
     prompt: |-
-      The `float` array `x` comes from `cudaMalloc`, so its start is a multiple of 256 bytes. A kernel reads:
+      `a` is a `float` array allocated with `cudaMalloc`, so the address of its start, `a[0]`, is a multiple of 256. A kernel reads:
 
       ```cpp
-      float4 v = reinterpret_cast<const float4*>(x + k)[threadIdx.x];
+      const float4* a4 = (const float4*)(a + k);
+      float4 v = a4[threadIdx.x];
       ```
 
-      For which values of k does this line run without errors?
+      For which values of k does this code run without errors?
     options:
       - k = 2
       - k = 4
       - k = 6
       - k = 12
     answers: [1, 3]
-    explanation: A `float4` is 16 bytes, and the address of a `float4` read must be a multiple of 16. `x + k` is k × 4 bytes past the start, so it is a multiple of 16 only when k is a multiple of 4. k = 4 and k = 12 are fine. k = 2 and k = 6 are 8 and 24 bytes past the start, multiples of 8 but not of 16; on the T4 the kernel stops with a misaligned address error. It is not just slower, it doesn't run at all.
+    explanation: A `float4` is 16 bytes, and the address of a `float4` read must be a multiple of 16. `a + k` is the address of `a[k]`; a `float` takes 4 bytes, so it is k × 4 above the address of `a[0]`. The address of `a[0]` is a multiple of 256, hence of 16, so whether `a + k` is aligned depends only on whether k × 4 is a multiple of 16, that is, whether k is a multiple of 4. `a4[threadIdx.x]` moves on from there by `threadIdx.x` steps of 16 bytes, which keeps the alignment. For k = 4 and k = 12, k × 4 is 16 and 48, fine. For k = 2 and k = 6 it is 8 and 24, multiples of 8 but not of 16; on the T4 the kernel stops with a misaligned address error. It is not just slower, it doesn't run at all.
 
   - id: coarsening-index
     type: multiple
     prompt: |-
-      Each thread handles 4 elements of the `float` array `x` in the loop `for (int j = 0; j < 4; ++j) s += x[...];`. Here `i = blockIdx.x * blockDim.x + threadIdx.x`, `T = gridDim.x * blockDim.x` is the total number of threads, and `x` has exactly 4T elements. Each index below has every element read exactly once. With which of them are a warp's 32 reads in the same round j coalesced?
+      Each thread handles 4 elements of the `float` array `a` in the loop `for (int j = 0; j < 4; ++j) s += a[...];`. Here `i = blockIdx.x * blockDim.x + threadIdx.x`, `T = gridDim.x * blockDim.x` is the total number of threads, and `a` has exactly 4T elements. Each index below has every element read exactly once. With which of them are a warp's 32 reads in the same round j coalesced?
     options:
-      - "`x[4 * i + j]`"
-      - "`x[j * T + i]`"
-      - "`x[blockIdx.x * blockDim.x * 4 + j * blockDim.x + threadIdx.x]`"
-      - "`x[blockIdx.x * blockDim.x * 4 + threadIdx.x * 4 + j]`"
+      - "`a[4 * i + j]`"
+      - "`a[j * T + i]`"
+      - "`a[blockIdx.x * blockDim.x * 4 + j * blockDim.x + threadIdx.x]`"
+      - "`a[blockIdx.x * blockDim.x * 4 + threadIdx.x * 4 + j]`"
     answers: [1, 2]
-    explanation: Look at one round j and ask how far apart the indexes of neighboring threads are. In the second, neighbors are 1 apart, and each round the whole grid reads one consecutive stretch, 4 segments per warp. The third splits `x` into one big piece of 4 × `blockDim.x` per block, and each round the block reads one consecutive stretch of its piece; neighbors are still 1 apart, so it is coalesced too. The first and the fourth are the same order written two ways. Thread t reads its own 4 consecutive values, so neighbors are 4 apart, and a warp's 32 reads in one round spread over 128 `float`s, 16 segments, each only a quarter used.
+    explanation: Look at one round j and ask how far apart the indexes of neighboring threads are. In the second, neighbors are 1 apart, and each round the whole grid reads one consecutive stretch, 4 segments per warp. The third splits `a` into one big piece of 4 × `blockDim.x` per block, and each round the block reads one consecutive stretch of its piece; neighbors are still 1 apart, so it is coalesced too. The first and the fourth are the same order written two ways. Thread t reads its own 4 consecutive values, so neighbors are 4 apart, and a warp's 32 reads in one round spread over 128 `float`s, 16 segments, each only a quarter used.
 
   - id: register-tile-fetches
     type: blank
