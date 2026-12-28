@@ -8,7 +8,7 @@ This page lists what you should be able to do after this chapter, plus the rules
 2. When the order data is stored in doesn't match the order the computation needs it in, use corner turning to keep global-memory reads coalesced.
 3. Work out how many threads of a warp queue up on the same shared-memory bank, and remove bank conflicts with padding.
 4. Read and write with `float4`, keep the addresses aligned, and handle a tail of fewer than four values.
-5. When coarsening threads, decide which pieces each thread takes so that reads stay coalesced; when each thread computes a small tile, work out how many values per multiply-add come from shared memory on average.
+5. When coarsening threads, decide which pieces each thread takes so that reads stay coalesced.
 6. Tell whether a small array in a kernel lives in registers or in local memory, and control loop unrolling with `#pragma unroll`.
 7. Explain how double buffering takes turns with shared memory, and what each `__syncthreads()` guards against.
 
@@ -128,6 +128,16 @@ Rule: within one loop iteration, neighbouring threads still handle neighbouring 
 - Example from the video: in vector addition each thread does 4 pieces, one per loop iteration. If each thread handles 4 consecutive elements, neighbouring threads are 4 values apart within an iteration and a warp moves 16 segments: not coalesced.
 - The right arrangement: in each iteration, every thread of the grid takes one value, so together they take one contiguous stretch; to get its next piece, each thread skips ahead by the total number of threads in the grid.
 - `float4` also gives each thread 4 consecutive values, but one instruction fetches all 4 at once, so a warp reads one large contiguous block and stays coalesced.
+
+In code (the array has exactly 4T elements):
+
+```cpp
+int i = blockIdx.x * blockDim.x + threadIdx.x;  // global index
+int T = gridDim.x * blockDim.x;                 // threads in the whole grid
+for (int j = 0; j < 4; ++j)
+    c[j * T + i] = a[j * T + i] + b[j * T + i];  // neighbours 1 apart in an iteration: coalesced
+// 4 consecutive values per thread would be a[4 * i + j]: neighbours 4 apart, 16 segments
+```
 
 ::motion{path="learn-cuda/coarsening-index"}
 
