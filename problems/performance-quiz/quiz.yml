@@ -53,12 +53,12 @@ questions:
       2. `__shared__ float tileN[32][33];` (one column of padding)?
       3. `__shared__ float tileN[32][34];` (two columns of padding)?
     accept: { sequence: [32, 1, 2] }
-    explanation: With W words per row, thread `threadIdx.x` = t writes word t × W + `threadIdx.y`. Each step in t adds W to the word index, so the bank shifts by W's remainder by 32. W = 32 shifts by 0, so all 32 threads land on one bank and queue up 32 deep. W = 33 shifts by 1, so the 32 threads land on 32 different banks, one each, no conflict. W = 34 shifts by 2, so after 16 threads the bank wraps all the way around, and t and t + 16 share a bank; the warp uses only 16 banks, 2 deep each. One column of padding is enough; two columns bring conflicts back.
+    explanation: With W words per row, thread `threadIdx.x` = t writes word t × W + `threadIdx.y`. Each step in t adds W to the word index, so the bank shifts by W's remainder by 32. W = 32 shifts by 0, so all 32 threads land on one bank and queue up 32 deep. W = 33 shifts by 1, so the 32 threads land on 32 different banks, one each, no conflict. W = 34 shifts by 2, and with 32 banks, 16 shifts of 2 go all the way around, so thread 16 lands back on thread 0's bank, and t and t + 16 share a bank; the warp uses only 16 banks, 2 deep each. One column of padding is enough; two columns bring conflicts back.
 
   - id: float4-alignment
     type: multiple
     prompt: |-
-      `x` comes from `cudaMalloc`, so its start is a multiple of 256 bytes. A kernel reads:
+      The `float` array `x` comes from `cudaMalloc`, so its start is a multiple of 256 bytes. A kernel reads:
 
       ```cpp
       float4 v = reinterpret_cast<const float4*>(x + k)[threadIdx.x];
@@ -76,7 +76,7 @@ questions:
   - id: coarsening-index
     type: multiple
     prompt: |-
-      Each thread handles 4 elements of `x` in the loop `for (int j = 0; j < 4; ++j) s += x[...];`. Here `i = blockIdx.x * blockDim.x + threadIdx.x`, `T = gridDim.x * blockDim.x` is the total number of threads, and `x` has exactly 4T elements. Each index below has every element read exactly once. With which of them are a warp's 32 reads in the same round j coalesced?
+      Each thread handles 4 elements of the `float` array `x` in the loop `for (int j = 0; j < 4; ++j) s += x[...];`. Here `i = blockIdx.x * blockDim.x + threadIdx.x`, `T = gridDim.x * blockDim.x` is the total number of threads, and `x` has exactly 4T elements. Each index below has every element read exactly once. With which of them are a warp's 32 reads in the same round j coalesced?
     options:
       - "`x[4 * i + j]`"
       - "`x[j * T + i]`"
@@ -111,24 +111,23 @@ questions:
       }
       ```
 
-      With which of these changes do the arrays live in registers rather than local memory?
+      In which of these versions do the arrays live in registers rather than local memory?
     options:
       - "Put `#pragma unroll` before both inner loops"
       - "Put `#pragma unroll 1` before both inner loops"
       - "The number of rows in the tile comes from a kernel parameter `rows` (at most 4), so the loops over rows are written `i < rows`"
-      - "A different kernel: each thread builds a histogram of its own 64 values with `float bins[16]` and `bins[key[t] & 15] += 1.0f`"
+      - "A different kernel: each thread builds a histogram of its own 64 integers with `float bins[16]`, and for each value `v` it reads, does `bins[v & 15] += 1.0f`"
       - "The tile becomes 2 × 2 and is written out with no loops, four lines from `acc[0][0] += a[0] * b[0];` to `acc[1][1] += a[1] * b[1];`"
     answers: [0, 4]
-    explanation: Registers can't be indexed by a variable, so an array can stay in registers only if every index is a constant at compile time. `#pragma unroll` copies the loop body 4 times, and `i` and `j` become 0, 1, 2, 3; writing it out by hand gives constants directly. `#pragma unroll 1` forbids unrolling, so `i` and `j` stay variables. When the count is the parameter `rows`, the compiler doesn't know how many times to copy the body. `key[t] & 15` comes from the data and is only known at run time. In those three the arrays go to local memory, and `nvcc -Xptxas -v` reports a nonzero stack frame for them. With no pragma at all, a small constant count like 4 is usually unrolled by the compiler on its own. For very small arrays the compiler can sometimes rescue a variable index too, but you can't count on it.
+    explanation: Registers can't be indexed by a variable, so an array can stay in registers only if every index is a constant at compile time. `#pragma unroll` copies the loop body 4 times, and `i` and `j` become 0, 1, 2, 3; writing it out by hand gives constants directly. `#pragma unroll 1` forbids unrolling, so `i` and `j` stay variables. When the count is the parameter `rows`, the compiler doesn't know how many times to copy the body. `v & 15` comes from the data and is only known at run time. In those three the arrays go to local memory, and `nvcc -Xptxas -v` reports a nonzero stack frame for them. With no pragma at all, a small constant count like 4 is usually unrolled by the compiler on its own. For very small arrays the compiler can sometimes rescue a variable index too, but you can't count on it.
 
   - id: double-buffer-barrier
     type: multiple
     prompt: |-
-      The tiled matrix multiplication has two `__syncthreads()` per phase, one after a tile has been copied in, and one after the tile has been used and before the next one is copied over it. Now it switches to double buffering: shared memory holds two copies of the tile, and while one copy is used for this phase, the next phase's values are copied into the other. Which statements are correct?
+      The tiled matrix multiplication now uses double buffering. Shared memory holds two copies of the tile, used in turn. In each phase, threads compute with the values in one copy while copying the next phase's values into the other, and there is only one `__syncthreads()`, at the end of the phase. If that barrier is removed too, what can go wrong?
     options:
-      - The barrier between using a tile and copying the next one over it can go
-      - The barrier after a tile has been copied in can go too
-      - Each block uses twice as much shared memory
-      - Each value is read from global memory half as many times
-    answers: [0, 2]
-    explanation: The barrier before copying over a tile is there because the next copy would overwrite values other threads are still using. With double buffering, the next copy goes into the other buffer, so it can't overwrite this phase's values. A buffer is written again only in the next phase, after the remaining barrier, and that barrier already makes sure everyone is done with it. So that barrier (the write-after-read one) goes. The barrier after copying is still needed, because the multiply-adds use values copied by other threads, and they must be in place before anyone reads them (the read-after-write one). Two copies of the tile mean twice the shared memory. Each value is still read from global memory the same number of times; what changes is that the copy overlaps the arithmetic and one barrier is gone.
+      - Some threads read values in a copy that other threads haven't finished copying in yet
+      - Some threads copy new values into the copy other threads are still reading, overwriting values those threads haven't finished using
+      - The result is the same; the threads just stop waiting for each other, so it runs faster
+    answers: [0, 1]
+    explanation: Without a barrier, the threads of a block each go at their own pace, and a fast thread can be in the next phase while a slow one is still in this one. First, read-after-write. In the next phase the fast thread computes with the copy that everyone was filling in this phase, but the slow thread may not have finished its part, so the fast thread reads values that haven't been copied in yet. Second, write-after-read. In the next phase the fast thread copies new values into the other copy, which is exactly the one the slow thread is still computing with in this phase, so values it hasn't used yet get overwritten. Double buffering can drop one barrier because the one at the end of the phase covers both. Once past it, the next copy is fully loaded and everyone is done with the current one. Remove it, and both errors can happen. The result being the same is wrong, because either error makes the computed P wrong.
