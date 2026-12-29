@@ -4,6 +4,8 @@
 out[i] = gain × samples[i]
 ```
 
+::motion{path="learn-cuda/audio-gain"}
+
 `solve` 是固定的（见 `harness.cu`）：每个 block 256 个线程，一共开 ⌈`n` / 4⌉ 个线程，第 i 个线程负责第 4i 到 4i + 3 个采样。`n` 不一定是 4 的倍数。
 
 每个线程拿的是连续 4 个采样，但用 `float4` 一条指令就读回来：一个 warp 读的是连续的 32 × 16 = 512 字节，读写仍然合并。

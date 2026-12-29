@@ -5,6 +5,8 @@ is multiplied by `gain`, and the results go into `out`.
 out[i] = gain × samples[i]
 ```
 
+::motion{path="learn-cuda/audio-gain"}
+
 The `solve` function is fixed (see `harness.cu`): 256 threads per block and ⌈`n` / 4⌉ threads in all;
 thread i handles samples 4i to 4i + 3. `n` need not be a multiple of 4.
 
