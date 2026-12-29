@@ -6,8 +6,8 @@ stages:
     title: { en: Chapter Notes and Quiz, zh: 本章学习资料和测验 }
     status: published
     summary:
-      en: How many segments a warp moves, bank conflicts and padding, float4 alignment, coarsened indexes that stay coalesced, and local arrays in registers.
-      zh: 一个 warp 搬几段，bank 冲突与补列，float4 的对齐，粗化后仍然合并的下标，局部数组什么时候放在寄存器里。
+      en: How many segments a warp moves, bank conflicts and padding, float4 alignment, coarsened indexes that stay coalesced, local arrays in registers, and the barriers of double buffering.
+      zh: 一个 warp 搬几段，bank 冲突与补列，float4 的对齐，粗化后仍然合并的下标，局部数组什么时候放在寄存器里，双缓冲的屏障。
   - slug: audio-gain
     title: { en: Audio Gain, zh: 音量增益 }
     status: published

@@ -41,7 +41,7 @@ questions:
 
       ```cpp
       int i = blockIdx.x * blockDim.x + threadIdx.x;  // 全局编号
-      int T = gridDim.x * blockDim.x;                 // 整个 grid 的线程数
+      int stride = gridDim.x * blockDim.x;            // 整个 grid 的线程数
       int base = blockIdx.x * blockDim.x * 4;         // 本 block 的 4 × blockDim.x 个元素从这里开始
       for (int j = 0; j < 4; ++j) s += a[/* 下标 */];
       ```
@@ -49,9 +49,9 @@ questions:
       下标写成下面哪些时，同一圈 j 里一个 warp 的读是合并的？
     options:
       - "`a[4 * i + j]`"
-      - "`a[j * T + i]`"
+      - "`a[j * stride + i]`"
       - "`a[base + j * blockDim.x + threadIdx.x]`"
-    explanation: 只看同一圈 j。一个 warp 里 `blockIdx.x`、`base`、`j` 都相同，`threadIdx.x` 依次加 1，`i` 也跟着依次加 1，再看相邻线程的下标差几。`a[j * T + i]` 差 1，32 个线程读相邻的 32 个数，4 段，合并。`a[base + j * blockDim.x + threadIdx.x]` 也差 1，合并：每个 block 先分到连续的一大块，每圈在自己这块里读连续的一段。`a[4 * i + j]` 差 4，是每个线程拿连续 4 个数的写法，32 个线程散在 128 个数上，16 段，不合并。
+    explanation: 只看同一圈 j。一个 warp 里 `blockIdx.x`、`base`、`j` 都相同，`threadIdx.x` 依次加 1，`i` 也跟着依次加 1，再看相邻线程的下标差几。`a[j * stride + i]` 差 1，32 个线程读相邻的 32 个数，4 段，合并。`a[base + j * blockDim.x + threadIdx.x]` 也差 1，合并：每个 block 先分到连续的一大块，每圈在自己这块里读连续的一段。`a[4 * i + j]` 差 4，是每个线程拿连续 4 个数的写法，32 个线程散在 128 个数上，16 段，不合并。
 
   - id: unroll-local-array
     prompt: |-
@@ -61,7 +61,7 @@ questions:
       float acc[4][4] = {};
       for (int k = 0; k < K; ++k) {
           float a[4], b[4];
-          // ……从共享内存取 a、b……
+          // ……从共享内存取 a、b，写成 a[0] = …; a[1] = …; 这样，下标都是常数……
           for (int i = 0; i < 4; ++i)
               for (int j = 0; j < 4; ++j)
                   acc[i][j] += a[i] * b[j];
@@ -74,4 +74,28 @@ questions:
       - "两层内循环前面都加 `#pragma unroll 1`"
       - "小块的行数改由 kernel 参数 `rows`（不超过 4）决定，按行走的循环写成 `i < rows`"
       - "小块改成 2 × 2，不写循环，直接写四句，从 `acc[0][0] += a[0] * b[0];` 到 `acc[1][1] += a[1] * b[1];`"
-    explanation: 寄存器不能用变量当下标，数组要放进寄存器，每个下标在编译时都得是常数。`#pragma unroll` 把循环体照抄 4 份，`i`、`j` 变成 0、1、2、3；手写四句，下标本来就是常数。`#pragma unroll 1` 不许展开，`i`、`j` 还是变量。圈数是参数 `rows` 时，编译时不知道要抄几份，没法展开，`i` 还是变量。这两种写法，`acc` 都落到了局部内存里。
+    explanation: 寄存器不能用变量当下标，数组要放进寄存器，每个下标在编译时都得是常数。`#pragma unroll` 把循环体照抄 4 份，`i`、`j` 变成 0、1、2、3；手写四句，下标本来就是常数。`#pragma unroll 1` 不许展开，`i`、`j` 还是变量。圈数是参数 `rows` 时，编译时不知道要抄几份，没法展开，`i` 还是变量。这两种写法下标不是常数，`acc` 就会落到局部内存里；编译器有时能救回来，但保证不了。编译时加 `-Xptxas -v`，看 `stack frame`、`spill` 的字节数是不是 0，就能核对。
+
+  - id: double-buffer-barriers
+    prompt: |-
+      第 5 章的分块 kernel 改成双缓冲：共享内存里放两对数组 `tileM[2][T][T]`、`tileN[2][T][T]`，阶段 `phase` 用第 `phase % 2` 对来算，下一块搬进另一对：
+
+      ```cpp
+      // 进循环之前：第一块搬进第 0 对，__syncthreads();
+      for (int phase = 0; phase < numPhases; ++phase) {
+          int cur = phase % 2, nxt = 1 - cur;
+          // ① 把下一块从全局内存读进寄存器 rm、rn（最后一个阶段没有下一块，①③ 跳过）
+          // ② 用 tileM[cur]、tileN[cur] 算这一块的点积
+          // ③ 把 rm、rn 写进 tileM[nxt]、tileN[nxt]
+          // ④ __syncthreads();
+      }
+      ```
+
+      下面哪些说法是对的？
+    options:
+      - "每个阶段读的是 cur、写的是 nxt，不是同一对数组，所以 ④ 可以去掉"
+      - "④ 保证下一阶段开始算之前，全 block 都已经把 nxt 那对写完"
+      - "从阶段 1 起，③ 写的 nxt 就是上一阶段算的那一对；上一阶段末尾的 ④ 已经保证全 block 都用完了它，所以 ③ 前面不用再加屏障"
+      - "阶段 0 末尾也有 ④，所以进循环之前那道 `__syncthreads()` 可以去掉"
+      - "把 ① 和 ③ 合成一句 `tileN[nxt][ty][tx] = N[…];`，结果不变，读全局内存的等待也一样能被 ② 的计算盖住"
+    explanation: 按先写后读、先读后写两种情况看每道屏障。先写后读：下一阶段要读的 nxt 那对，是别的线程在 ③ 写的，必须等全 block 写完，这就是 ④ 防的，去掉了会读到没写好的数，所以第 1 项错、第 2 项对。先读后写：阶段 p 在 ③ 写的 nxt，正是阶段 p − 1 用来算的那一对，阶段 p − 1 末尾的 ④ 已经等全 block 算完了（阶段 0 的 nxt 还没人用过），所以第 3 项对。进循环之前那道屏障防的也是先写后读：阶段 0 的 ② 一开始就读第 0 对，要等全 block 把第一块搬完，阶段 0 末尾的 ④ 来得太晚，第 4 项错。① 和 ③ 合成一句，结果确实不变，可线程要等这个数从显存读回来，才能执行写共享内存这一步，后面 ② 的计算也跟着堵住，等待就盖不住了；分开写时，读发出去不用等，线程先去做 ② 的计算，到 ③ 才用到读回来的数，所以第 5 项错。

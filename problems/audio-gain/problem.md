@@ -8,6 +8,9 @@ out[i] = gain × samples[i]
 The `solve` function is fixed (see `harness.cu`): 256 threads per block and ⌈`n` / 4⌉ threads in all;
 thread i handles samples 4i to 4i + 3. `n` need not be a multiple of 4.
 
+Each thread takes 4 consecutive samples, but `float4` brings them back in one instruction: a warp reads
+32 × 16 = 512 contiguous bytes, so reads and writes stay coalesced.
+
 ## Implementation Requirements
 
 - External libraries are not permitted
@@ -37,3 +40,5 @@ Output: out     = [0.4, -0.3, 0.2]
 - `samples` and `out` each hold `n` contiguous 32-bit floats in GPU memory, each starting on a 16-byte
   boundary
 - -1 ≤ `samples[i]` ≤ 1, 0 ≤ `gain` ≤ 4
+- The judge checks only the values of `out`; whether you read and write with `float4` is beyond it, but
+  it is part of this problem

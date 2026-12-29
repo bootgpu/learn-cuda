@@ -48,7 +48,7 @@ questions:
 
       ```cpp
       int i = blockIdx.x * blockDim.x + threadIdx.x;  // global index
-      int T = gridDim.x * blockDim.x;                 // threads in the whole grid
+      int stride = gridDim.x * blockDim.x;            // threads in the whole grid
       int base = blockIdx.x * blockDim.x * 4;         // this block's 4 × blockDim.x elements start here
       for (int j = 0; j < 4; ++j) s += a[/* index */];
       ```
@@ -56,10 +56,10 @@ questions:
       With which of these indexes are a warp's reads in the same iteration j coalesced?
     options:
       - "`a[4 * i + j]`"
-      - "`a[j * T + i]`"
+      - "`a[j * stride + i]`"
       - "`a[base + j * blockDim.x + threadIdx.x]`"
     answers: [1, 2]
-    explanation: Look at one iteration j. Within a warp, `blockIdx.x`, `base` and `j` are the same, `threadIdx.x` goes up by 1 from thread to thread, and so does `i`; now see how far apart neighboring threads' indexes are. `a[j * T + i]` is 1 apart, so the 32 threads read 32 adjacent values, 4 segments, coalesced. `a[base + j * blockDim.x + threadIdx.x]` is also 1 apart, coalesced; each block first gets one big contiguous piece and in each iteration reads a contiguous stretch of it. `a[4 * i + j]` is 4 apart; it is the version where each thread takes 4 consecutive values, so the 32 threads spread over 128 values, 16 segments, not coalesced.
+    explanation: Look at one iteration j. Within a warp, `blockIdx.x`, `base` and `j` are the same, `threadIdx.x` goes up by 1 from thread to thread, and so does `i`; now see how far apart neighboring threads' indexes are. `a[j * stride + i]` is 1 apart, so the 32 threads read 32 adjacent values, 4 segments, coalesced. `a[base + j * blockDim.x + threadIdx.x]` is also 1 apart, coalesced; each block first gets one big contiguous piece and in each iteration reads a contiguous stretch of it. `a[4 * i + j]` is 4 apart; it is the version where each thread takes 4 consecutive values, so the 32 threads spread over 128 values, 16 segments, not coalesced.
 
   - id: unroll-local-array
     type: multiple
@@ -70,7 +70,7 @@ questions:
       float acc[4][4] = {};
       for (int k = 0; k < K; ++k) {
           float a[4], b[4];
-          // ... take a and b from shared memory ...
+          // ... take a and b from shared memory, written as a[0] = …; a[1] = …; so every index is a constant ...
           for (int i = 0; i < 4; ++i)
               for (int j = 0; j < 4; ++j)
                   acc[i][j] += a[i] * b[j];
@@ -84,4 +84,30 @@ questions:
       - "The number of rows in the tile comes from a kernel parameter `rows` (at most 4), so the loop over rows is written `i < rows`"
       - "The tile becomes 2 × 2 and is written out with no loops, four lines from `acc[0][0] += a[0] * b[0];` to `acc[1][1] += a[1] * b[1];`"
     answers: [0, 3]
-    explanation: Registers can't be indexed by a variable, so an array can stay in registers only if every index is a constant at compile time. `#pragma unroll` copies the loop body 4 times, and `i` and `j` become 0, 1, 2, 3; writing it out by hand gives constants directly. `#pragma unroll 1` forbids unrolling, so `i` and `j` stay variables. When the count is the parameter `rows`, the compiler doesn't know how many copies to make, can't unroll, and `i` stays a variable. In both of these, `acc` ends up in local memory.
+    explanation: Registers can't be indexed by a variable, so an array can stay in registers only if every index is a constant at compile time. `#pragma unroll` copies the loop body 4 times, and `i` and `j` become 0, 1, 2, 3; writing it out by hand gives constants directly. `#pragma unroll 1` forbids unrolling, so `i` and `j` stay variables. When the count is the parameter `rows`, the compiler doesn't know how many copies to make, can't unroll, and `i` stays a variable. In both of these the indexes aren't constants, so `acc` ends up in local memory; the compiler can sometimes rescue it, but nothing guarantees it. Compiling with `-Xptxas -v` and checking whether `stack frame` and `spill` are 0 bytes lets you confirm.
+
+  - id: double-buffer-barriers
+    type: multiple
+    prompt: |-
+      The Chapter 5 tiled kernel is changed to double buffering: shared memory holds two pairs of arrays, `tileM[2][T][T]` and `tileN[2][T][T]`; phase `phase` computes from pair `phase % 2`, and the next tile is loaded into the other pair:
+
+      ```cpp
+      // before the loop: load the first tile into pair 0, __syncthreads();
+      for (int phase = 0; phase < numPhases; ++phase) {
+          int cur = phase % 2, nxt = 1 - cur;
+          // (1) read the next tile from global memory into registers rm, rn (the last phase has no next tile; skip (1) and (3))
+          // (2) compute this tile's dot products from tileM[cur], tileN[cur]
+          // (3) write rm, rn into tileM[nxt], tileN[nxt]
+          // (4) __syncthreads();
+      }
+      ```
+
+      Which of these statements are true?
+    options:
+      - "Each phase reads cur and writes nxt, never the same pair, so (4) can be removed"
+      - "(4) makes sure the whole block has finished writing the nxt pair before the next phase starts computing"
+      - "From phase 1 on, the nxt that (3) writes is the pair the previous phase computed from; the (4) at the end of the previous phase already guarantees the whole block is done with it, so no barrier is needed before (3)"
+      - "Phase 0 also ends with (4), so the `__syncthreads()` before the loop can be removed"
+      - "Merging (1) and (3) into one line, `tileN[nxt][ty][tx] = N[…];`, gives the same result, and the computation in (2) still covers the wait for the global read"
+    answers: [1, 2]
+    explanation: Check each barrier against the two cases, read after write and write after read. Read after write. The nxt pair the next phase reads was written by other threads in (3), so the whole block must finish writing it; that is what (4) guards, and without it threads would read values that aren't written yet. So statement 1 is false and statement 2 is true. Write after read. The nxt that phase p writes in (3) is exactly the pair phase p − 1 computed from, and the (4) at the end of phase p − 1 already waited for the whole block to finish computing (phase 0's nxt hasn't been used yet), so statement 3 is true. The barrier before the loop also guards a read after write, since (2) in phase 0 starts reading pair 0 right away and must wait until the whole block has loaded the first tile; the (4) at the end of phase 0 comes too late, so statement 4 is false. Merging (1) and (3) does give the same result, but the thread then has to wait for the value to come back from device memory before it can do the shared-memory write, and the computation in (2) behind it is held up too, so the wait isn't covered. Written separately, the read is issued without waiting, the thread goes on to the computation in (2), and only needs the value at (3); so statement 5 is false.

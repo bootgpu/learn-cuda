@@ -43,22 +43,22 @@ class Problem(ProblemBase):
             self._case([[0.5, 2.0]], [[2.0, 1.0], [-4.0, 0.5], [1.0, -1.0]]),
         ]
 
-    # m, n and d differ in every case but 1x1x1, and none of the larger ones is a multiple of 16: reading B
-    # as d x n, mixing up n and d, or skipping the zero fill at the edges fails here. Loading B's tile
-    # without the corner turn, or leaving out the padding column, passes: only S is checked.
+    # m, n and d differ in every case but 1x1x1, and none is a multiple of 32: reading B as d x n, mixing up
+    # n and d, or skipping the zero fill at the edges fails here. Loading B's tile without the corner turn,
+    # or leaving out the padding column, passes: only S is checked.
     def tests(self):
         return [
             self._case([[3.0]], [[-2.0]]),
             # Smaller than one tile in every direction.
             self._random(5, 3, 7),
             # More than one block both ways, and a last phase that is only partly full.
-            self._random(20, 18, 37),
+            self._random(40, 36, 37),
             # Vectors of length 1.
             self._random(40, 30, 1),
             # Many more queries than candidates, and the other way round.
             self._random(300, 8, 20),
             self._random(8, 300, 20),
             self._random(90, 90, 100),
-            # The longest vectors: 125 phases.
+            # The longest vectors: 63 phases with TILE = 32, the last one half full.
             self._random(4, 4, 2000),
         ]

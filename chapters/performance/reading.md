@@ -130,6 +130,8 @@ Padding only changes the declaration; every `tileN[r][c]` stays as it is. The co
 
 In general, with W words per row, each step down a row shifts the bank by W % 32. When a warp reads or writes one column, step through the 32 threads by that amount and count which banks they land on.
 
+Doing this reveals a pattern: of the 32 values in a column, each bank that gets used holds gcd(W, 32) of them, and that is the degree of the conflict (how many times the accesses queue up). W = 32 gives a 32-way conflict, W = 33 none, W = 34 2-way, W = 48 16-way. So padding should make W odd.
+
 ## float4
 
 `float4` packs 4 adjacent `float`s into one 16-byte value, so one instruction reads or writes 4 numbers. Use the pointer as a `float4` pointer, and each step of the index moves 4 `float`s along. Vector addition from the video:
@@ -170,14 +172,21 @@ Rule: within one loop iteration, neighbouring threads still handle neighbouring 
 - The right arrangement: in each iteration, every thread of the grid takes one value, so together they take one contiguous stretch; to get its next piece, each thread skips ahead by the total number of threads in the grid.
 - `float4` also gives each thread 4 consecutive values, but one instruction fetches all 4 at once, so a warp reads one large contiguous block and stays coalesced.
 
-In code (the array has exactly 4T elements):
+In code (the array has exactly 4 × stride elements):
 
 ```cpp
 int i = blockIdx.x * blockDim.x + threadIdx.x;  // global index
-int T = gridDim.x * blockDim.x;                 // threads in the whole grid
+int stride = gridDim.x * blockDim.x;            // threads in the whole grid
 for (int j = 0; j < 4; ++j)
-    c[j * T + i] = a[j * T + i] + b[j * T + i];  // neighbours 1 apart in an iteration: coalesced
+    c[j * stride + i] = a[j * stride + i] + b[j * stride + i];  // neighbours 1 apart in an iteration: coalesced
 // 4 consecutive values per thread would be a[4 * i + j]: neighbours 4 apart, 16 segments
+```
+
+For any n, the general form is the **grid-stride loop**: each thread starts at its global index and jumps ahead by `stride` each iteration until it passes n. How many pieces each thread takes depends on n, and neighbouring threads are still 1 apart within an iteration:
+
+```cpp
+for (int idx = i; idx < n; idx += stride)
+    c[idx] = a[idx] + b[idx];
 ```
 
 ::motion{path="learn-cuda/coarsening-index"}
@@ -188,21 +197,22 @@ In tiled matrix multiplication, the part of P each block is responsible for stay
 
 At each step k, the thread takes the values for its own rows from column k of `tileM` and the values for its own columns from row k of `tileN` into registers; then every element of its small tile does one multiply-add.
 
-| Each thread computes | Values fetched per step | Multiply-adds per step | Values per multiply-add |
-| -------------------- | ----------------------- | ---------------------- | ----------------------- |
-| 1 element            | 2                       | 1                      | 2                       |
-| a 2 × 2 tile         | 4                       | 4                      | 1                       |
-| a 4 × 4 tile         | 8                       | 16                     | 0.5                     |
+| Each thread computes | Shared-memory values fetched per step | Multiply-adds per step | Values per multiply-add |
+| -------------------- | ------------------------------------- | ---------------------- | ----------------------- |
+| 1 element            | 2                                     | 1                      | 2                       |
+| a 2 × 2 tile         | 4                                     | 4                      | 1                       |
+| a 4 × 4 tile         | 8                                     | 16                     | 0.5                     |
 
 ::motion{path="learn-cuda/register-tile"}
 
-- The sums of the tile's elements don't depend on each other, so a multiply-add doesn't have to wait for the previous one's result. Hiding that wait no longer relies only on switching warps, so it stays hidden even at low occupancy.
+- The sums of the tile's elements don't depend on each other, so a multiply-add doesn't have to wait for the previous one's result. Hiding that wait no longer relies only on switching warps, so it is easier to hide even at low occupancy.
 - The cost is registers: the sums of the tile and the values fetched for the current step all live in the thread's own registers. The more registers per thread, the lower the occupancy.
 
 ## Loop Unrolling and Local Arrays
 
 - **Unrolling**: copy the loop body several times, so that the loop variable becomes a series of constants.
-- An array declared in a kernel lives in local memory by default (in device memory, so slow). Registers can't be picked by a variable, so for an array to live in registers, every index has to be a constant at compile time. When the index is a loop variable, that only works once the loop is unrolled.
+- Where an array declared in a kernel lives is up to the compiler. Registers can't be picked by a variable, so the array can go into registers only if every index is a constant at compile time; otherwise it goes to **local memory**. Local memory is in device memory; it is cached, but still much slower than registers. When the index is a loop variable, that only works once the loop is unrolled.
+- To check, compile with `-Xptxas -v`: if `stack frame`, `spill stores` or `spill loads` in the output is not 0 bytes, some data has landed in local memory.
 - When the trip count is known at compile time, the compiler usually unrolls the loop by itself. `#pragma unroll` asks for unrolling explicitly; `#pragma unroll 1` prevents it:
 
 ```cpp
@@ -227,5 +237,13 @@ The Chapter 5 tiled kernel has two `__syncthreads()` per phase:
 2. **Write after read** (finish, then reload): the next phase writes its values into the same pair of arrays, so every thread must be done with them before they are overwritten.
 
 **Double buffering**: shared memory holds two pairs of arrays, used in turn. This phase computes from the first pair while the next phase's values are loaded into the second; the phase after that does the opposite, computing from the second pair and loading into the first.
+
+Why it is faster: with one pair, loading and computing in a block can only happen one after the other, and the hundreds of cycles of a global read can only be hidden by other warps. With two pairs, each phase first issues the global reads for the next tile and then computes from the current pair, so the wait is covered by that computation.
+
+- Before the loop, load the first tile into the first pair and `__syncthreads()` once.
+- The order within each phase: read the next tile from global memory into registers → compute from the current pair → write the registers into the other pair → one `__syncthreads()` at the end of the phase. Writing `tileN[other][ty][tx] = N[…]` directly would make the thread wait for the value to come back from device memory before moving on, so the computation couldn't cover the wait.
+- The read-after-write barrier stays, at the end of the phase: the other pair must be fully loaded before the next phase reads it.
+- The write-after-read barrier can go: the pair this phase writes is the one the previous phase read, and the barrier at the end of the previous phase already guarantees the whole block is done with it, so no thread overwrites old values another thread still needs.
+- Each phase is left with one barrier; the cost is twice the shared memory, which may lower occupancy.
 
 ::motion{path="learn-cuda/double-buffer"}

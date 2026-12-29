@@ -15,7 +15,9 @@ multiple of `TILE`.
 
 The `solve` function is fixed (see `harness.cu`): each block has `TILE` × `TILE` threads, with `TILE`
 taken from the constant defined in your `solution.cu`, and the grid is ⌈`n` / `TILE`⌉ ×
-⌈`m` / `TILE`⌉. Each thread computes one element of S.
+⌈`m` / `TILE`⌉. Each thread computes one element of S. The starter sets `TILE` = 32, so a warp is exactly
+one row of the block (`threadIdx.y` the same, `threadIdx.x` from 0 to 31); the coalescing and bank
+requirements below are analysed on that basis, so keep it at 32.
 
 ## Implementation Requirements
 
@@ -24,8 +26,10 @@ taken from the constant defined in your `solution.cu`, and the grid is ⌈`n` / 
 - Use shared memory tiling: phase by phase, load one tile of A and one of B into shared memory, then use
   the two tiles for one stretch of the dot product
 - Load B's tile with coalesced global reads: neighbouring threads of a warp read neighbouring numbers in
-  one row of B
-- Give the shared memory tile of B one extra column to avoid bank conflicts
+  one row of B. This is the corner turning from the chapter notes: the dot products need a tile of Bᵀ,
+  but B is stored by rows, so the mapping between threads and values has to change
+- Give the shared memory tile of B one extra column to avoid bank conflicts: after corner turning a warp
+  writes one column of the tile, and without padding all 32 threads land on the same bank
 - Do not write `solve`; the judge supplies it
 - The final result must be stored in `S`
 - Do not modify the inputs or access memory outside the given arrays
