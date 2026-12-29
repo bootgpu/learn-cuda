@@ -7,6 +7,8 @@ S[i][j] = A[i][0] × B[j][0]
         + A[i][d - 1] × B[j][d - 1]
 ```
 
+::motion{path="learn-cuda/similarity-scores"}
+
 所有数都是 32 位浮点数。三个尺寸互不相关，也不一定是 `TILE` 的整数倍。
 
 `solve` 是固定的（见 `harness.cu`）：block 是 `TILE` × `TILE` 个线程，`TILE` 用你 `solution.cu` 里定义的常量；grid 是 ⌈`n` / `TILE`⌉ × ⌈`m` / `TILE`⌉。每个线程算 S 的一个元素。starter 里 `TILE` = 32，一个 warp 正好是 block 的一行（`threadIdx.y` 相同，`threadIdx.x` 从 0 到 31），下面合并和 bank 的要求都按这个来分析，请保持 32。

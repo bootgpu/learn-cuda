@@ -10,6 +10,8 @@ S[i][j] = A[i][0] × B[j][0]
         + A[i][d - 1] × B[j][d - 1]
 ```
 
+::motion{path="learn-cuda/similarity-scores"}
+
 All numbers are 32-bit floats. The three sizes are independent of each other, and none has to be a
 multiple of `TILE`.
 
